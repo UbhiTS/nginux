@@ -1,3 +1,27 @@
+# NginUX v0.1.26
+
+One-click updates that work out of the box: a prominent update badge, token-free release signature verification, automatic Docker socket access for the non-root user, and much faster release detection.
+
+**Upgrading from v0.1.25 or older:** the previous updater needed a GitHub token to verify releases, so update once by hand with `docker compose pull && docker compose up -d`. Every update after v0.1.26 is one click.
+
+## Updates
+
+- **Update badge under the NginUX logo**: when a new release (or a rebuilt image) is out, admins see a pulsing **Update to vX.Y.Z** pill in the top-left header on every page, opening the update dialog with release notes and **Update now**. The version badge itself opens the dialog anytime (**You're up to date** + **Check now** when current), and on phones the menu button carries a dot.
+- **Actionable notification**: the "NginUX vX.Y.Z is available" toast now has a **Review & update** button that opens the dialog directly.
+- **Settings > Updates**: installed vs latest version, last check time, **Check now**, and a one-click readiness checklist (Docker socket connected / not mounted / mounted but not accessible, release signature verified / failed) so you know before clicking whether the update can run itself.
+- **Faster release detection**: GitHub is checked every hour (was every 6 hours), and right away in the background whenever an admin opens the app and the last check is older than 15 minutes. **Check now** is rate-limited to protect GitHub's anonymous API quota.
+
+## Security & Supply Chain
+
+- **Token-free release verification** (`server/src/provenance.ts`): the self-updater no longer shells out to `gh attestation verify`, which refused to run without a GitHub token, so one-click updates failed on every install without `GH_TOKEN`. NginUX now resolves the release tag to its manifest digest on GHCR anonymously (hashing the manifest bytes itself), fetches the attestation from GitHub's public attestations API, and verifies it in-process with sigstore-js against the Sigstore public-good trust root (TUF): Fulcio certificate chain, embedded SCT, Rekor inclusion proof, and DSSE signature. It then pins the GitHub Actions identity in the signing certificate (`release.yml` on `refs/heads/main` of `UbhiTS/nginux`, built from the release tag's exact commit on a GitHub-hosted runner) and requires the signed SLSA provenance to name exactly that image digest. Only then is `ghcr.io/ubhits/nginux@sha256:<digest>` pulled. Pinned by tests against the real v0.1.25 attestation, GHCR index, and Snappy `bundle_url` download.
+- **Removed `github-cli` from the runtime image** (smaller image, fewer CVEs). New dependencies are the Sigstore project's own `@sigstore/verify`, `@sigstore/bundle`, `@sigstore/core`, `@sigstore/tuf`, and `@sigstore/protobuf-specs`.
+- Air-gapped installs can pin a Sigstore trust root with `NGINUX_SIGSTORE_TRUSTED_ROOT=/path/to/trusted_root.json`.
+
+## Runtime
+
+- **Docker socket access for the non-root runtime user** (`docker/entrypoint.sh`): when `/var/run/docker.sock` is mounted, the PUID user automatically joins the socket's group, so one-click updates work without `PUID=0`. Mounting the socket stays opt-in (it is root-equivalent on the host).
+- Self-update errors now distinguish "socket not mounted", "mounted but not accessible", and "Docker didn't answer", each with the manual fallback command.
+
 # NginUX v0.1.25
 
 Zero-dependency Passkeys + FIDO2 hardware security keys (WebAuthn), configurable 30d/90d sliding sessions, and 15-minute step-up ("Sudo Mode") confirmation on crown-jewel admin actions.

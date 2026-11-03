@@ -30,10 +30,11 @@ WORKDIR /app
 # NET_BIND_SERVICE ambient capability so nginx can still bind :80/:443 unprivileged
 # (works under no-new-privileges, where setcap file-caps would be neutralised).
 # npm is needed in the discarded build/deps stages, never in production. Removing
-# it here also removes its otherwise-unreachable bundled dependency CVEs.
+# it here also removes its otherwise-unreachable bundled dependency CVEs. Release
+# signatures are verified in-process (server/src/provenance.ts), so no GitHub CLI.
 RUN apk upgrade --no-cache \
     && apk add --no-cache 'nginx>=1.30.4' nginx-mod-stream nginx-mod-http-geoip2 \
-       libmaxminddb openssl tini setpriv github-cli \
+       libmaxminddb openssl tini setpriv \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
        /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx

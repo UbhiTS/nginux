@@ -10,6 +10,7 @@ export function Modal({
   onClose,
   labelledBy,
   className,
+  backdropClassName,
   children,
 }: {
   open: boolean;
@@ -17,13 +18,15 @@ export function Modal({
   /** id of the element that names the dialog (e.g. the .modal-title). */
   labelledBy?: string;
   className?: string;
+  /** Extra class on the backdrop, e.g. "modal-backdrop-top" to stack above other dialogs. */
+  backdropClassName?: string;
   children: ReactNode;
 }) {
   const ref = useFocusTrap<HTMLDivElement>(open, onClose);
   if (!open) return null;
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${backdropClassName ? ` ${backdropClassName}` : ""}`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

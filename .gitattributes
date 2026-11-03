@@ -13,3 +13,6 @@ Dockerfile  text eol=lf
 *.jpg binary
 *.ico binary
 *.svg text eol=lf
+
+# Byte-exact test fixtures (hashed and signature-verified by the tests).
+server/test/fixtures/** -text

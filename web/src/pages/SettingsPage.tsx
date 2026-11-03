@@ -8,6 +8,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Field } from "../components/Field.tsx";
 import { Switch } from "../components/Switch.tsx";
 import { Modal } from "../components/Modal.tsx";
+import { UpdatesCard } from "../components/UpdatesCard.tsx";
 
 /** 48 hex chars of CSPRNG output - used for the forward-auth shared secret. */
 function randomSecret(): string {
@@ -155,7 +156,7 @@ export function SettingsPage({
             <div className="switch-row" style={{ marginTop: 0, marginBottom: 14 }}>
               <div className="sw-text">
                 <div className="t">Check for updates</div>
-                <div className="d">Look for new NginUX releases on GitHub (every 6 hours; nothing about your instance is sent). An Update button appears in the sidebar when one is out.</div>
+                <div className="d">Look for new NginUX releases on GitHub every hour (nothing about your instance is sent). When one is out, an update badge appears under the NginUX logo.</div>
               </div>
               <Switch checked={settings.updateCheckEnabled} onChange={(v) => update({ updateCheckEnabled: v })} label="Check for updates" />
             </div>
@@ -179,6 +180,8 @@ export function SettingsPage({
               </div>
             )}
           </div>
+
+          <UpdatesCard />
 
           <div className="section-title"><span className="ch-t"><Icon.lock /> Login gate (sign-in for protected services)</span></div>
           <div className="card card-pad">

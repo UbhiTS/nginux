@@ -3,6 +3,7 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Notifications } from "./Notifications.tsx";
 import { api } from "../api.ts";
+import { UpdateContextForTest } from "../update.tsx";
 
 // The toast stack reaches the backend via api.notifications() (mount + 60s poll)
 // and persists dismissible notice dismissals per-user via api.dismissNotifications()
@@ -20,6 +21,7 @@ type Notif = {
   title: string;
   message: string;
   dismissible: boolean;
+  action?: "update";
 };
 
 const critical: Notif = {
@@ -57,6 +59,28 @@ beforeEach(() => {
 });
 
 describe("Notifications", () => {
+  it("offers a primary 'Review & update' action on the update notice for admins", async () => {
+    const open = vi.fn();
+    mockNotifications([{ ...info, action: "update" } as Notif]);
+    render(
+      <UpdateContextForTest value={{ status: null, enabled: true, checking: false, open, check: async () => {} }}>
+        <Notifications />
+      </UpdateContextForTest>,
+    );
+    const btn = await screen.findByRole("button", { name: "Review & update" });
+    expect(btn).toHaveClass("toast-btn", "primary");
+    await userEvent.click(btn);
+    expect(open).toHaveBeenCalledTimes(1);
+    // Dismiss stays available, demoted to the subtle style next to the primary action.
+    expect(screen.getByRole("button", { name: "Dismiss" })).toHaveClass("subtle");
+  });
+
+  it("hides the update action when the viewer can't update (non-admin)", async () => {
+    mockNotifications([{ ...info, action: "update" } as Notif]);
+    render(<Notifications />);
+    expect(await screen.findByText("New version available")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review & update" })).toBeNull();
+  });
   it("renders one toast per notification with its title and message", async () => {
     mockNotifications([warning, info]);
     render(<Notifications />);

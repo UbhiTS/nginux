@@ -14,6 +14,8 @@ export interface AppNotification {
   title: string;
   message: string;
   dismissible: boolean;
+  /** Optional in-app action the toast renders as a button ("update" opens the update dialog). */
+  action?: "update";
 }
 
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -45,7 +47,7 @@ const list = (names: string[]) => names.join(", ");
  * user is never told the names/ids of services outside their scope. (Security audit
  * 2026-10-01.)
  */
-export async function buildNotifications(opts: { isManager: boolean; canSee?: (h: { id: string; name: string; domain: string }) => boolean }): Promise<AppNotification[]> {
+export async function buildNotifications(opts: { isManager: boolean; isAdmin?: boolean; canSee?: (h: { id: string; name: string; domain: string }) => boolean }): Promise<AppNotification[]> {
   const out: AppNotification[] = [];
   const canSee = opts.canSee ?? (() => true);
   const enabled = listHosts().filter((h) => h.enabled && canSee(h));
@@ -111,9 +113,10 @@ export async function buildNotifications(opts: { isManager: boolean; canSee?: (h
     });
   }
 
-  // 2b. A newer NginUX release is out - point at the sidebar's Update button.
+  // 2b. A newer NginUX release is out - the toast opens the update dialog directly.
+  // Admins only: they are the only role that can see the dialog or apply updates.
   const upd = updateStatus();
-  if (upd.available && !upd.simulated) {
+  if (opts.isAdmin && upd.available && !upd.simulated) {
     const what = upd.latestVersion && upd.latestVersion !== upd.current
       ? `v${upd.latestVersion}`
       : `a new v${upd.current} build`;
@@ -121,8 +124,9 @@ export async function buildNotifications(opts: { isManager: boolean; canSee?: (h
       id: `update-available:${upd.latestVersion}:${(upd.latestSha ?? "").slice(0, 7)}`,
       severity: "info",
       title: `NginUX ${what} is available`,
-      message: "Click the Update button at the bottom of the sidebar to read the release notes and update.",
+      message: "See what's new and update in one click. The update badge under the NginUX logo opens this anytime.",
       dismissible: true,
+      action: "update",
     });
   }
 

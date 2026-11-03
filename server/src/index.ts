@@ -635,7 +635,7 @@ app.get("/api/notifications", async (req, reply) => {
   if (!u) return reply.code(401).send({ error: "Not signed in" });
   const isManager = u.role === "admin" || u.role === "editor";
   const canSee = u.role === "scoped" ? (h: { id: string; name: string; domain: string }) => scopedAllows(u, h) : undefined;
-  const all = await buildNotifications({ isManager, canSee });
+  const all = await buildNotifications({ isManager, isAdmin: u.role === "admin", canSee });
   const dismissed = new Set(getDismissedNotifications(u.id));
   return all.filter((n) => !(n.dismissible && dismissed.has(n.id)));
 });

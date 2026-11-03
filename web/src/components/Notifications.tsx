@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AppNotification } from "../api.ts";
 import { Icon } from "../icons.tsx";
+import { useUpdate } from "../update.tsx";
 
 const STORAGE_KEY = "nginux_ignored_notifications";
 
@@ -32,6 +33,7 @@ export function Notifications() {
   const [items, setItems] = useState<AppNotification[]>([]);
   const [ignored, setIgnored] = useState<Set<string>>(loadIgnored);
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const update = useUpdate();
 
   const load = useCallback(async () => {
     try {
@@ -84,8 +86,13 @@ export function Notifications() {
             <div className="toast-title">{n.title}</div>
             <div className="toast-msg">{n.message}</div>
             <div className="toast-actions">
+              {n.action === "update" && update.enabled && (
+                <button className="toast-btn primary" onClick={update.open}>
+                  Review &amp; update
+                </button>
+              )}
               <button
-                className="toast-btn"
+                className={`toast-btn${n.action && update.enabled ? " subtle" : ""}`}
                 title={n.dismissible ? "Dismiss — won't show again" : "Hide for now - shows up again next time"}
                 onClick={() => dismiss(n)}
               >

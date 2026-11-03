@@ -181,6 +181,43 @@ button { font-family: inherit; cursor: pointer; }
   line-height: 1.35;
 }
 .brand-name small { display:block; font-weight:500; font-size:10px; color: var(--text-faint); letter-spacing: .3px; }
+/* Admin version badge doubles as the "check for updates" button. */
+button.brand-ver { cursor: pointer; transition: color .12s, border-color .12s; }
+button.brand-ver:hover { color: var(--text); border-color: var(--text-faint); }
+button.brand-ver:focus-visible, .update-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* "Update to vX.Y.Z" call to action under the logo (replaces the tagline). */
+.update-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-top: 5px; padding: 3px 10px 3px 8px;
+  font-family: inherit; font-size: 11px; font-weight: 650; letter-spacing: 0; line-height: 1.3;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 999px;
+  cursor: pointer; white-space: nowrap; transition: background .12s, color .12s;
+}
+.update-pill:hover { background: var(--accent); color: #fff; }
+.update-pill svg { width: 12px; height: 12px; }
+.update-pill-dot, .drawer-toggle-dot { border-radius: 50%; background: var(--accent); animation: update-pulse 2s ease-out infinite; }
+.update-pill-dot { width: 7px; height: 7px; flex-shrink: 0; }
+.update-pill:hover .update-pill-dot { background: #fff; }
+.drawer-toggle-dot { position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border: 2px solid var(--bg-elev); }
+@keyframes update-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .update-pill-dot, .drawer-toggle-dot { animation: none; } }
+.toast-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.toast-btn.primary:hover { filter: brightness(1.08); border-color: var(--accent); }
+/* One-click update readiness checklist (update dialog + Settings > Updates). */
+.readiness { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.readiness li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 9px; background: var(--bg-elev2); border: 1px solid var(--border-soft); font-size: 12.5px; }
+.readiness-ic { display: flex; margin-top: 1px; flex-shrink: 0; }
+.readiness-ic svg { width: 15px; height: 15px; }
+.readiness li.ok .readiness-ic { color: var(--green); }
+.readiness li.bad .readiness-ic { color: var(--yellow); }
+.readiness li.off .readiness-ic { color: var(--text-faint); }
+.readiness .t { font-weight: 600; }
+.readiness .d { color: var(--text-dim); margin-top: 2px; line-height: 1.45; overflow-wrap: anywhere; }
 .nav { padding: 10px; flex: 1; overflow-y: auto; }
 .nav-label { font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--text-faint); padding: 12px 10px 6px; font-weight: 600; }
 .nav-item { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: var(--radius-sm); color: var(--text-dim); font-weight: 500; font-size: 13.5px; transition: .12s; cursor: pointer; width: 100%; text-align: left; background: none; border: none; font-family: inherit; }
@@ -359,6 +396,8 @@ button { font-family: inherit; cursor: pointer; }
 .nudge > svg { width: 19px; height: 19px; color: var(--yellow); flex-shrink: 0; margin-top: 1px; }
 .acct-ic { width: 19px; height: 19px; color: var(--accent); flex-shrink: 0; margin-top: 1px; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; padding: 20px; z-index: 100; }
+/* Step-up (sudo) prompts can open on top of another dialog, e.g. "Update now". */
+.modal-backdrop.modal-backdrop-top { z-index: 120; }
 .modal-card { width: 380px; max-width: 100%; }
 .confirm-card { width: 420px; }
 .arow-click { cursor: pointer; }

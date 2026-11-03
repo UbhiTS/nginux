@@ -15,6 +15,8 @@ export interface AppNotification {
   title: string;
   message: string;
   dismissible: boolean;
+  /** Optional in-app action rendered as a toast button ("update" opens the update dialog). */
+  action?: "update";
 }
 
 export const AUTH_REQUIRED_EVENT = "nginux:auth-required";
@@ -364,6 +366,7 @@ export interface CertImportResult {
 export interface UpdateStatus {
   current: string;
   buildSha: string;
+  latestTag?: string | null;
   latestVersion: string | null;
   latestSha: string | null;
   releaseName: string | null;
@@ -372,6 +375,11 @@ export interface UpdateStatus {
   publishedAt: string | null;
   available: boolean;
   canSelfUpdate: boolean;
+  /** Docker socket: not mounted, mounted but unreadable by NginUX, not answering, or usable. */
+  socket?: "missing" | "denied" | "error" | "ok";
+  /** Signature check of the offered release image (GitHub build provenance via Sigstore). */
+  verify?: "unknown" | "verified" | "failed";
+  verifyError?: string | null;
   image: string;
   checkedAt: string | null;
   checkError: string | null;

@@ -21,6 +21,25 @@ import { ChangePassword } from "./pages/ChangePassword.tsx";
 import { Enable2fa } from "./pages/Enable2fa.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { SudoModal } from "./components/SudoModal.tsx";
+import { UpdateProvider, useUpdate } from "./update.tsx";
+
+/** Mobile hamburger. Carries a dot when an update is waiting, since the sidebar
+ *  (and its update badge) is off-canvas on small screens. */
+function DrawerToggle({ open, onOpen }: { open: boolean; onOpen: () => void }) {
+  const { enabled, status } = useUpdate();
+  const pending = enabled && !!status?.available;
+  return (
+    <button
+      className="drawer-toggle"
+      aria-label={pending ? "Open navigation menu (update available)" : "Open navigation menu"}
+      aria-expanded={open}
+      onClick={onOpen}
+    >
+      <Icon.menu />
+      {pending && <span className="drawer-toggle-dot" aria-hidden="true" />}
+    </button>
+  );
+}
 
 export type RouteName =
   | "dashboard" | "services" | "host" | "wizard" | "certs"
@@ -187,15 +206,9 @@ export function App() {
   if (user.mustEnable2fa) return <Enable2fa user={user} onEnabled={refreshMe} onLogout={logout} />;
 
   return (
+    <UpdateProvider enabled={user.role === "admin"}>
     <div className="app">
-      <button
-        className="drawer-toggle"
-        aria-label="Open navigation menu"
-        aria-expanded={drawerOpen}
-        onClick={() => setDrawerOpen(true)}
-      >
-        <Icon.menu />
-      </button>
+      <DrawerToggle open={drawerOpen} onOpen={() => setDrawerOpen(true)} />
       <button
         className={`drawer-backdrop${drawerOpen ? " open" : ""}`}
         aria-label="Close navigation menu"
@@ -219,5 +232,6 @@ export function App() {
         {route.name === "agents" && <AgentsApi tab={route.tab} setTab={(t) => navigate({ name: "agents", tab: t }, true)} />}
       </div>
     </div>
+    </UpdateProvider>
   );
 }

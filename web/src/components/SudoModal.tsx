@@ -163,7 +163,7 @@ export function SudoModal({ user }: { user: AuthUser }) {
   };
 
   return (
-    <Modal open={open} onClose={handleCancel} labelledBy={titleId} className="card-pad">
+    <Modal open={open} onClose={handleCancel} labelledBy={titleId} className="card-pad" backdropClassName="modal-backdrop-top">
       <div className="modal-title" id={titleId} style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Icon.shield /> Confirm your identity
       </div>

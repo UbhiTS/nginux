@@ -41,6 +41,9 @@ export function setupTestEnv(): { dir: string; cleanup: () => void } {
     NGINX_BIN: "nginux-tests-no-nginx-binary",
     NODE_ENV: "test",
     LOG_LEVEL: "silent", // keep Fastify's request logs out of the test output
+    // GET /api/update/status refreshes a stale release check in the background;
+    // tests must never reach out to GitHub on their own.
+    NGINUX_UPDATE_AUTOCHECK: "0",
     // The control-plane self-exposure guard also PROBES a new host's upstream
     // (fetch /api/health, compare instance id) for non-admins. Test upstreams are
     // unroutable, so every probe would wait for its timeout - skip it; the static

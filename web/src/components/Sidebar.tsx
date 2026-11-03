@@ -9,7 +9,8 @@ import { Icon } from "../icons.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { BrandLogo } from "./BrandLogo.tsx";
 import { ServiceIcon } from "./ServiceIcon.tsx";
-import { UpdateButton } from "./UpdateButton.tsx";
+import { UpdateBadge, VersionBadge } from "./UpdatePill.tsx";
+import { useUpdate } from "../update.tsx";
 import type { Theme } from "../theme.ts";
 
 interface Props {
@@ -46,6 +47,9 @@ const themeLabel: Record<Theme, string> = {
 export function Sidebar({ hosts, route, navigate, theme, user, onLogout, open = false, onClose, onOpenPalette }: Props) {
   const [svcOpen, setSvcOpen] = useState(true);
   const ThemeIcon = themeIcon[theme.theme];
+  const update = useUpdate();
+  // Admins see the update call to action in place of the tagline, on every page.
+  const showUpdate = update.enabled && !!update.status?.available;
 
   // Below the CSS breakpoint the sidebar is an off-canvas drawer: when it's closed its
   // ~15 controls must not be reachable by Tab (inert), and when it's open focus is
@@ -101,9 +105,9 @@ export function Sidebar({ hosts, route, navigate, theme, user, onLogout, open = 
         <div className="brand-name">
           <div className="brand-title">
             NginUX
-            <span className="brand-ver" title={`NginUX v${pkg.version}`}>v{pkg.version}</span>
+            <VersionBadge version={pkg.version} />
           </div>
-          <small>Secure ingress, simplified</small>
+          {showUpdate ? <UpdateBadge /> : <small>Secure ingress, simplified</small>}
         </div>
       </div>
 
@@ -182,7 +186,6 @@ export function Sidebar({ hosts, route, navigate, theme, user, onLogout, open = 
         {item("settings", "Settings", Icon.gear)}
       </nav>
 
-      {user.role === "admin" && <UpdateButton />}
       <div className="sidebar-footer">
         <Avatar userId={user.id} name={user.username} editable />
         <div style={{ fontSize: 12.5, minWidth: 0, flex: 1 }}>

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "./context.ts";
-import { applyUpdate, checkForUpdate, simulateStaleBuild, updateStatus } from "../update.ts";
+import { applyUpdate, checkNow, refreshIfStale, simulateStaleBuild, updateStatus } from "../update.ts";
 
 // Self-update (admin only; agents have no tool for this on purpose).
 export function registerUpdateRoutes(app: FastifyInstance, ctx: RouteCtx): void {
@@ -8,6 +8,9 @@ export function registerUpdateRoutes(app: FastifyInstance, ctx: RouteCtx): void 
 
   app.get("/api/update/status", async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
+    // An admin has the app open: if the last GitHub check is stale, refresh it in
+    // the background so a new release shows up within minutes, not hours.
+    refreshIfStale();
     return updateStatus();
   });
 
@@ -17,7 +20,7 @@ export function registerUpdateRoutes(app: FastifyInstance, ctx: RouteCtx): void 
     // update flow can be exercised without a real newer release.
     const simulate = (req.query as { simulate?: string }).simulate === "1";
     if (simulate && process.env.NODE_ENV !== "production") return simulateStaleBuild();
-    return checkForUpdate();
+    return checkNow();
   });
 
   app.post("/api/update/apply", async (req, reply) => {

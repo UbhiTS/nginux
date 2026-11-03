@@ -77,6 +77,24 @@ else
   # With a non-root master the 'user' directive is ignored (master + workers run
   # as our user already) - comment it out so nginx doesn't warn on every reload.
   sed -i 's/^user .*/# (user directive omitted: master runs unprivileged)/' /etc/nginx/nginx.conf
+
+  # Optional one-click self-update: mounting the Docker socket is the operator's
+  # opt-in, so let the unprivileged runtime user open it by joining the socket's
+  # group (setpriv --init-groups below reads /etc/group). Best-effort - a failure
+  # here only means the UI falls back to manual update instructions.
+  if [ -S /var/run/docker.sock ]; then
+    SOCK_GID="$(stat -c %g /var/run/docker.sock 2>/dev/null || echo "")"
+    if [ -n "$SOCK_GID" ] && [ "$SOCK_GID" != "$PGID" ]; then
+      if getent group "$SOCK_GID" >/dev/null 2>&1; then
+        SOCK_GROUP="$(getent group "$SOCK_GID" | cut -d: -f1)"
+      else
+        SOCK_GROUP="docker${SOCK_GID}"
+        addgroup -g "$SOCK_GID" "$SOCK_GROUP" 2>/dev/null || true
+      fi
+      addgroup "$APP_USER" "$SOCK_GROUP" 2>/dev/null || true
+    fi
+    echo "[nginux] docker socket detected (gid ${SOCK_GID:-?}) - ${APP_USER} may use it for one-click updates"
+  fi
 fi
 
 # setpriv wrapper: drop to PUID:PGID. nginx additionally keeps NET_BIND_SERVICE

@@ -7,7 +7,8 @@ import type { ProxyHost } from "../types.ts";
 import type { AuthUser } from "../api.ts";
 
 // Sidebar itself calls no API, but its footer <Avatar> reads api.avatarUrl on
-// mount and its admin-only <UpdateButton> calls api.updateStatus. Mock just those.
+// mount. Update state comes from <UpdateProvider> (absent here, so the version
+// badge renders as a plain label); update.test.tsx covers the admin flows.
 vi.mock("../api.ts", () => ({
   api: {
     avatarUrl: vi.fn(() => "/api/users/u1/avatar"),
