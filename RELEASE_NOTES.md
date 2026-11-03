@@ -1,3 +1,11 @@
+# NginUX v0.1.28
+
+UI styling refinement for the Container Execution Posture card in Security Center.
+
+## Fixes & UI Polish
+
+- **Container Privilege Card Styling in Security Center**: Replaced the alarming yellow-soft `.nudge` background with a standard dark card (`card card-pad`) matching the rest of the Security Center dashboard. For isolated containers, the "standard isolation" badge now features a clean green outline and subtle green tint, removing the jarring alert appearance while keeping the posture clear.
+
 # NginUX v0.1.27
 
 Visual polish for the Passkeys & Security Keys card, plus Container Execution Posture visibility (Elevated vs Isolated mode) in Security Center and Settings.

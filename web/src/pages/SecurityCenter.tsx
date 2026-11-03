@@ -296,41 +296,47 @@ export function SecurityCenter({ tab: tabProp, setTab }: { tab?: string; setTab:
                 </div>
 
                 {overview.dockerSocket === "ok" ? (
-                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--yellow)" }}>
-                    <Icon.alert style={{ color: "var(--yellow)" }} />
-                    <div style={{ flex: 1 }}>
-                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span>Container privilege: Elevated mode</span>
-                        <span className="pill y" style={{ fontSize: 11 }}>higher risk</span>
-                      </div>
-                      <div className="nd">
-                        NginUX is running with the host Docker socket mounted (<code>/var/run/docker.sock</code>). This enables 1-click in-app updates and container management, but grants host-level Docker access. To run in strict isolated mode, unmount the Docker socket from your docker compose or run command.
+                  <div className="card card-pad animate-rise" style={{ marginBottom: 18, borderLeft: "3px solid var(--yellow)" }}>
+                    <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                      <Icon.alert style={{ color: "var(--yellow)", width: 19, height: 19, flexShrink: 0, marginTop: 1 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 600, fontSize: 13 }}>
+                          <span>Container privilege: Elevated mode</span>
+                          <span className="pill y" style={{ fontSize: 11 }}>higher risk</span>
+                        </div>
+                        <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>
+                          NginUX is running with the host Docker socket mounted (<code>/var/run/docker.sock</code>). This enables 1-click in-app updates and container management, but grants host-level Docker access. To run in strict isolated mode, unmount the Docker socket from your docker compose or run command.
+                        </div>
                       </div>
                     </div>
                   </div>
                 ) : overview.dockerSocket === "missing" ? (
-                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--border)" }}>
-                    <Icon.shield style={{ color: "var(--green)" }} />
-                    <div style={{ flex: 1 }}>
-                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span>Container privilege: Isolated</span>
-                        <span className="pill g" style={{ fontSize: 11 }}>standard isolation</span>
-                      </div>
-                      <div className="nd">
-                        Host Docker socket is not mounted. The container runs with strict container boundary isolation (lower risk). Releases can be updated manually via <code>docker pull</code>.
+                  <div className="card card-pad animate-rise" style={{ marginBottom: 18 }}>
+                    <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                      <Icon.shield style={{ color: "var(--green)", width: 19, height: 19, flexShrink: 0, marginTop: 1 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 600, fontSize: 13 }}>
+                          <span>Container privilege: Isolated</span>
+                          <span className="pill g" style={{ fontSize: 11, border: "1px solid color-mix(in srgb, var(--green) 40%, transparent)", background: "color-mix(in srgb, var(--green) 12%, transparent)" }}>standard isolation</span>
+                        </div>
+                        <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>
+                          Host Docker socket is not mounted. The container runs with strict container boundary isolation (lower risk). Releases can be updated manually via <code>docker pull</code>.
+                        </div>
                       </div>
                     </div>
                   </div>
                 ) : overview.dockerSocket === "denied" ? (
-                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--yellow)" }}>
-                    <Icon.alert style={{ color: "var(--yellow)" }} />
-                    <div style={{ flex: 1 }}>
-                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span>Container privilege: Restricted</span>
-                        <span className="pill y" style={{ fontSize: 11 }}>socket inaccessible</span>
-                      </div>
-                      <div className="nd">
-                        <code>/var/run/docker.sock</code> is mounted, but the NginUX process UID does not have permission to open it.
+                  <div className="card card-pad animate-rise" style={{ marginBottom: 18, borderLeft: "3px solid var(--yellow)" }}>
+                    <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+                      <Icon.alert style={{ color: "var(--yellow)", width: 19, height: 19, flexShrink: 0, marginTop: 1 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontWeight: 600, fontSize: 13 }}>
+                          <span>Container privilege: Restricted</span>
+                          <span className="pill y" style={{ fontSize: 11 }}>socket inaccessible</span>
+                        </div>
+                        <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>
+                          <code>/var/run/docker.sock</code> is mounted, but the NginUX process UID does not have permission to open it.
+                        </div>
                       </div>
                     </div>
                   </div>
