@@ -8,10 +8,24 @@ import type { Role, User } from "../auth.ts";
 // route needs (domain functions, zod, logEvent, validators) it imports directly.
 export interface RouteCtx {
   currentUser: (req: FastifyRequest) => User | null;
+  sessionTokenOf: (req: FastifyRequest) => string;
   requireAdmin: (req: FastifyRequest, reply: FastifyReply) => User | null;
   requireRole: (req: FastifyRequest, reply: FastifyReply, ...roles: Role[]) => User | null;
+  requireSudo: (req: FastifyRequest, reply: FastifyReply) => boolean;
   userRoleAtLeast: (req: FastifyRequest, reply: FastifyReply, ...roles: Role[]) => boolean;
   clientIp: (req: FastifyRequest) => string;
+  device: (req: FastifyRequest) => string;
+  authCookieDomain: (req?: FastifyRequest) => string;
+  withPolicyFlags: (u: User) => User;
+  mustEnroll2fa: (u: User) => boolean;
+  safeLoginRedirect: (raw: string | undefined) => string | undefined;
+  rateLimited: (key: string, max: number, windowMs: number) => boolean;
+  verifyUserTotpOrBackup: (
+    userId: string,
+    username: string,
+    token: string,
+    ip: string,
+  ) => { ok: true } | { ok: false; status: 401 | 429; error: string };
 }
 
 /** Clamp a caller-supplied `limit` query param to [1, 1000] (or undefined). Shared

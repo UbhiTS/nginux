@@ -1,3 +1,20 @@
+# NginUX v0.1.25
+
+Zero-dependency Passkeys + FIDO2 hardware security keys (WebAuthn), configurable 30d/90d sliding sessions, and 15-minute step-up ("Sudo Mode") confirmation on crown-jewel admin actions.
+
+## Authentication, Passkeys & Sessions
+
+- **Passkeys & FIDO2 hardware security keys (zero-dependency WebAuthn)**: implemented full W3C WebAuthn Level 2/3 registration and assertion verification purely on `node:crypto` (`ES256`, `EdDSA`, and `RS256` >= 2048-bit, up to 20 named keys per user in `webauthn_credentials`):
+  - **1-tap passwordless sign-in** (`/api/auth/webauthn/login/options`, `/api/auth/webauthn/login/verify`): discoverable passkey login requiring `UV=1` + `UP=1`, satisfying primary auth, `mustEnroll2fa`, and per-host `require2fa` in one biometric/PIN tap without username enumeration.
+  - **Hardware security keys as 2FA**: post-password `/api/auth/login` supports FIDO2 assertions (`UV=0, UP=1` allowed for PIN-less YubiKey/Titan keys) alongside TOTP and 80-bit one-time backup codes, keeping plain-HTTP LAN recovery on `:6767` intact via password + TOTP/backup code.
+  - **RP binding, clone detection & onboarding safety**: `deriveRpContext` binds `rpId` to the exact portal hostname (PSL-safe across custom domains, Tailscale `*.ts.net`, DuckDNS, QNAP cloud, multi-realm SSO portals, and `localhost`; bare IP literals and plain non-localhost HTTP rejected), enforces hardware `signCount` clone detection (`security.webauthn_clone_suspected`), mints 8 backup codes on first 2FA enrollment (including forced `Enable2fa` onboarding), and blocks managers (`409`) from removing their last 2FA factor when `require2faForManagers` is active.
+- **Long sliding sessions + Nginx `auth_request` read-path throttling**: **Keep me signed in on this device** defaults ON with a configurable **30-day sliding idle timeout** (`sessionIdleDays`, `1..365`) and **90-day hard cap** (`sessionMaxDays`, `1..365`) under **Settings -> Login gate** (tightening either value enforces the stricter cap immediately on existing sessions). Sliding `lastActiveAt`/`expiresAt` SQLite writes in `userForSession()` are throttled to once per hour so hot `/api/auth/forward` subrequests stay pure reads; unchecking issues a non-sliding **24-hour** session preserved across password/2FA rotations.
+- **15-minute step-up ("Sudo Mode")**: sessions start elevated for 15 minutes (`elevatedUntil`). Once expired, crown-jewel mutations (users/roles/2FA resets, API token mint/revoke, agent approval decisions, sensitive settings in `isSensitiveSettingsPatch`, existing-2FA factor changes, `customNginx` edits, encrypted backup/restore/import, GitOps push, and container self-update) return `403 { sudoRequired: true }`, prompt `SudoModal` (1-tap WebAuthn or password + 2FA/backup code), and transparently replay the original request once.
+
+## Supply Chain & Runtime
+
+- Upgraded the multi-arch container base image to `node:24.22.2-alpine3.24` (`Dockerfile`) and updated `fastify` (`^5.12.8`), `node-forge` (`^1.4.2`, retiring the `GHSA-86w9-cpqp-85rv` exception from `audit-allowlist.json`), `nodemailer` (`^10.3.1`), `zod` (`^4.6.7`), `vite` (`^6.4.5`), `puppeteer-core` (`^25.16.0`), `follow-redirects` (`>=1.16.2`), and `undici` (`>=7.30.1`) (`0` high/critical advisories, `0` allowlist exceptions).
+
 # NginUX v0.1.24
 
 Top-left sidebar header version badge (`v0.1.24`).

@@ -39,14 +39,19 @@ import {
   getDismissedNotifications,
   getLastTotpCounter,
   getPendingTwofaSecret,
+  getSessionRemember,
   getTwofaSecret,
   getUserById,
+  getWebauthnCredentialByCredId,
+  isSessionElevated,
   listSessions,
   listUsers,
+  listWebauthnCredentials,
   revokeSession,
   resetTwofa,
   sessionSid,
   countAdmins,
+  touchWebauthnCredential,
   updateUserRole,
   logEvent,
   parseCookie,
@@ -60,6 +65,7 @@ import {
   userForSession,
   type Role,
   type User,
+  type WebauthnCredentialRecord,
 } from "./auth.ts";
 import type { ProxyHost } from "./types.ts";
 import { otpauthURL, verifyTotp, verifyTotpCounter } from "./totp.ts";
@@ -116,6 +122,7 @@ import {
   controlPlaneTargetError,
   frontsControlPlane,
   hostInput,
+  hostPatchInput,
   isControlPlaneDomain,
   normalizeProtocolFields,
   protocolCapabilityError,
@@ -124,8 +131,16 @@ import {
   streamPortConflictError,
 } from "./hostschema.ts";
 import { INSTANCE_ID } from "./instance.ts";
-import { settingsInput } from "./settingsschema.ts";
+import { isSensitiveSettingsPatch, settingsInput } from "./settingsschema.ts";
 import { realmForHost } from "./realms.ts";
+import {
+  consumeWebauthnChallenge,
+  deriveRpContext,
+  fromBase64Url,
+  issueWebauthnChallenge,
+  toBase64Url,
+  verifyAssertionResponse,
+} from "./webauthn.ts";
 import { type RouteCtx, clampLimit } from "./routes/context.ts";
 import { registerUpdateRoutes } from "./routes/update.ts";
 import { registerGeoipRoutes } from "./routes/geoip.ts";
@@ -136,6 +151,7 @@ import { registerChannelRoutes } from "./routes/channels.ts";
 import { registerSecurityRoutes } from "./routes/security.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerCertRoutes } from "./routes/certs.ts";
+import { assertionResponseSchema, registerWebauthnRoutes } from "./routes/webauthn.ts";
 import { initAlertEngine, listChannelsRaw, replaceAllChannels } from "./notify.ts";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { resolveSafeOutboundHost } from "./outbound.ts";
@@ -218,7 +234,7 @@ const currentUser = (req: FastifyRequest): User | null => {
  *  REST (a readonly/scoped user can't run control/security tools). */
 const principal = (req: FastifyRequest): Principal | null => {
   const u = currentUser(req);
-  if (u) return { kind: "user", name: u.username, scopes: scopesForRole(u.role), user: u };
+  if (u) return { kind: "user", name: u.username, scopes: scopesForRole(u.role), user: u, elevated: isSessionElevated(sessionTokenOf(req)) };
   return resolveToken(bearerFrom(req.headers.authorization));
 };
 // Only believe X-Forwarded-For from a trusted hop. NGINUX_TRUST_PROXY=true trusts
@@ -270,11 +286,27 @@ app.setErrorHandler((err, req, reply) => {
 
 // Auth guard. Human UI routes need a session; agent routes (MCP + events)
 // accept a session OR a Bearer API token (agents never use 2FA).
-const OPEN_PATHS = new Set(["/api/health", "/api/auth/login", "/api/auth/forward"]);
+const OPEN_PATHS = new Set([
+  "/api/health",
+  "/api/auth/login",
+  "/api/auth/forward",
+  "/api/auth/webauthn/login/options",
+  "/api/auth/webauthn/login/verify",
+]);
 // While a user still holds a temporary password, only these endpoints are reachable.
 const PW_CHANGE_ALLOWED = new Set(["/api/auth/change-password", "/api/auth/logout", "/api/auth/me"]);
 // While a manager owes 2FA enrollment (require2faForManagers policy), only these are.
-const TWOFA_ENROLL_ALLOWED = new Set(["/api/auth/2fa/setup", "/api/auth/2fa/verify", "/api/auth/logout", "/api/auth/me"]);
+const TWOFA_ENROLL_ALLOWED = new Set([
+  "/api/auth/2fa/setup",
+  "/api/auth/2fa/verify",
+  "/api/auth/webauthn/credentials",
+  "/api/auth/webauthn/register/options",
+  "/api/auth/webauthn/register/verify",
+  "/api/auth/sudo/options",
+  "/api/auth/sudo",
+  "/api/auth/logout",
+  "/api/auth/me",
+]);
 /** Is this user compelled to enroll in 2FA right now? Managers (admin/editor)
  *  without 2FA, when the org policy requires it. Computed from settings, not stored. */
 function mustEnroll2fa(u: User): boolean {
@@ -516,10 +548,41 @@ function userRoleAtLeast(req: FastifyRequest, reply: FastifyReply, ...roles: Rol
   return true;
 }
 
+/** Require recent authentication or step-up ("sudo", 15 mins) for crown-jewel
+ *  admin mutations on long-lived browser sessions. Always call AFTER RBAC checks
+ *  so unauthenticated/low-role callers get their standard 401/403 first. */
+function requireSudo(req: FastifyRequest, reply: FastifyReply): boolean {
+  const u = currentUser(req);
+  if (!u) {
+    reply.code(401).send({ error: "Authentication required" });
+    return false;
+  }
+  if (!isSessionElevated(sessionTokenOf(req))) {
+    reply.code(403).send({ error: "Confirm your identity to continue.", sudoRequired: true });
+    return false;
+  }
+  return true;
+}
+
 // Shared identity/role helpers handed to each extracted route group. Defined here
 // (index.ts owns the Fastify instance + the auth preHandler); the register calls
 // are near the bottom, after the core routes that still live inline.
-const routeCtx: RouteCtx = { currentUser, requireAdmin, requireRole, userRoleAtLeast, clientIp };
+const routeCtx: RouteCtx = {
+  currentUser,
+  sessionTokenOf,
+  requireAdmin,
+  requireRole,
+  requireSudo,
+  userRoleAtLeast,
+  clientIp,
+  device,
+  authCookieDomain,
+  withPolicyFlags,
+  mustEnroll2fa,
+  safeLoginRedirect,
+  rateLimited,
+  verifyUserTotpOrBackup,
+};
 
 /** Gate a route reachable by users AND tokens so it enforces the SAME RBAC as the
  *  equivalent MCP tool: a cookie user must hold one of `roles`; a token principal
@@ -614,6 +677,7 @@ app.put("/api/settings", async (req, reply) => {
   const parsed = settingsInput.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
   const prevSettings = getSettings();
+  if (isSensitiveSettingsPatch(parsed.data, prevSettings) && !requireSudo(req, reply)) return;
   const saved = saveSettings(parsed.data);
   // Changing the allowed countries (home or travel allowlist) re-derives the geo config.
   const geoChanged = parsed.data.homeCountry !== undefined || parsed.data.allowedCountries !== undefined;
@@ -702,6 +766,7 @@ app.post("/api/hosts", async (req, reply) => {
   const parsed = hostInput.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
   if (!rejectPrivilegedFields(req, reply, parsed.data)) return;
+  if (parsed.data.customNginx && !requireSudo(req, reply)) return;
   const capabilityError = protocolCapabilityError(parsed.data);
   if (capabilityError) return reply.code(400).send({ error: capabilityError });
   const input = normalizeProtocolFields(parsed.data);
@@ -747,9 +812,10 @@ app.put("/api/hosts/:id", async (req, reply) => {
   if (!existing) return reply.code(404).send({ error: "Service not found" });
   if (!requireHostAccess(req, reply, existing, { allowScoped: true })) return;
   if (!requireControlPlaneHostAdmin(req, reply, existing)) return;
-  const parsed = hostInput.partial().safeParse(req.body);
+  const parsed = hostPatchInput.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
   if (!rejectPrivilegedFields(req, reply, parsed.data)) return;
+  if (parsed.data.customNginx !== undefined && parsed.data.customNginx !== existing.customNginx && !requireSudo(req, reply)) return;
   // Validate the *resulting* host (existing merged with the patch) before writing.
   const merged = { ...existing, ...parsed.data };
   const capabilityError = protocolCapabilityError(merged);
@@ -882,7 +948,7 @@ app.post("/api/hosts/batch", async (req, reply) => {
 const previewInput = z.object({
   mode: z.enum(["create", "update", "delete"]),
   id: z.string().optional(),
-  host: z.record(z.unknown()).optional(),
+  host: z.record(z.string(), z.unknown()).optional(),
 });
 app.post("/api/config/preview", async (req, reply) => {
   if (!userRoleAtLeast(req, reply, "admin", "editor")) return undefined;
@@ -906,7 +972,7 @@ app.post("/api/config/preview", async (req, reply) => {
     if (currentUser(req)?.role !== "admin" && existing.customNginx) {
       return reply.code(403).send({ error: "Only an admin may preview a service containing custom nginx directives." });
     }
-    const parsed = hostInput.partial().safeParse(host ?? {});
+    const parsed = hostPatchInput.safeParse(host ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
     if (!rejectPrivilegedFields(req, reply, parsed.data)) return;
     const merged = { ...existing, ...parsed.data } as ProxyHost;
@@ -1054,6 +1120,7 @@ app.get("/api/config/versions/:id/diff", async (req, reply) => {
 });
 app.post("/api/config/versions/:id/restore", async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
+  if (!requireSudo(req, reply)) return;
   const { id } = req.params as { id: string };
   const prevHosts = listHosts();
   const prevSettings = getSettings();
@@ -1086,6 +1153,7 @@ app.post("/api/config/backup", async (req, reply) => {
   const { passphrase, includeSecrets } = parsed.data;
   // Real secrets only ever leave the box inside an encrypted bundle.
   const withSecrets = includeSecrets && !!passphrase;
+  if (withSecrets && !requireSudo(req, reply)) return;
   const bundle = buildBundle(new Date().toISOString(), withSecrets);
   logEvent({ type: "config.exported", severity: "notice", actor: currentUser(req)?.username ?? "admin", summary: `Exported a backup bundle${passphrase ? " (encrypted)" : ""}`, ip: clientIp(req), meta: { encrypted: !!passphrase, includeSecrets: withSecrets } });
   return passphrase ? { encrypted: true, blob: await encryptJsonAsync(bundle, passphrase) } : { encrypted: false, bundle };
@@ -1095,6 +1163,7 @@ app.post("/api/config/backup", async (req, reply) => {
 // hosts/bans/channels and merges settings, then reloads nginx. Snapshots first.
 app.post("/api/config/restore", async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
+  if (!requireSudo(req, reply)) return;
   const parsed = z.object({
     bundle: z.record(z.string(), z.unknown()).optional(),
     blob: z.record(z.string(), z.unknown()).optional(),
@@ -1149,6 +1218,7 @@ app.post("/api/config/import/preview", async (req, reply) => {
 });
 app.post("/api/config/import", async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
+  if (!requireSudo(req, reply)) return;
   const parsed = z.object({ conf: z.string().min(1).max(1_000_000) }).safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
   const { conf } = parsed.data;
@@ -1499,8 +1569,85 @@ const loginInput = z.object({
   username: z.string().min(1).max(64),
   password: z.string().min(1).max(200),
   token: z.string().max(64).optional(),
+  challengeId: z.string().max(128).optional(),
+  webauthnAssertion: assertionResponseSchema.optional(),
+  remember: z.boolean().optional(),
   returnUrl: z.string().max(2048).optional(),
 });
+
+/** Verify a user's TOTP code or one-time backup code, enforcing the per-account
+ *  lockout budget and monotonic TOTP time-step replay guard across login + sudo. */
+function verifyUserTotpOrBackup(
+  uid: string,
+  username: string,
+  token: string,
+  ip: string,
+): { ok: true } | { ok: false; status: 401 | 429; error: string } {
+  const lock = twofaFails.get(uid);
+  if (lock && lock.until > Date.now()) {
+    logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "2FA locked - too many wrong codes", ip, meta: {} });
+    return { ok: false, status: 429, error: "Too many 2FA attempts. Wait a few minutes." };
+  }
+  const secret = getTwofaSecret(uid);
+  const counter = secret ? verifyTotpCounter(token, secret) : -1;
+  const totpOk = counter >= 0 && counter > getLastTotpCounter(uid);
+  const ok = totpOk || useBackupCode(uid, token);
+  if (!ok) {
+    const f = twofaFails.get(uid) ?? { n: 0, until: 0 };
+    f.n += 1;
+    if (f.n >= TWOFA_MAX_FAILS) { f.until = Date.now() + TWOFA_LOCK_MS; f.n = 0; }
+    twofaFails.set(uid, f);
+    logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "Incorrect 2FA code", ip, meta: {} });
+    return { ok: false, status: 401, error: "That 2FA code didn't match." };
+  }
+  if (totpOk) setLastTotpCounter(uid, counter);
+  twofaFails.delete(uid);
+  return { ok: true };
+}
+
+function buildTwofaPrompt(
+  req: FastifyRequest,
+  uid: string,
+  hasTotp: boolean,
+  allWebauthn: WebauthnCredentialRecord[],
+): Record<string, unknown> {
+  const rp = deriveRpContext(req);
+  const matching = rp.ok ? allWebauthn.filter((c) => c.rpId === rp.rpId) : [];
+  if (rp.ok && matching.length > 0) {
+    const ch = issueWebauthnChallenge({
+      purpose: "2fa",
+      rpId: rp.rpId,
+      expectedOrigin: rp.expectedOrigin,
+      userId: uid,
+      requireUv: false,
+    });
+    return {
+      twofaRequired: true,
+      totpAvailable: hasTotp,
+      backupCodesAvailable: true,
+      webauthn: {
+        challengeId: ch.id,
+        publicKey: {
+          challenge: ch.challenge,
+          rpId: rp.rpId,
+          timeout: 60_000,
+          userVerification: "discouraged" as const,
+          allowCredentials: matching.map((c) => ({
+            id: c.credentialId,
+            type: "public-key" as const,
+            transports: c.transports,
+          })),
+        },
+      },
+    };
+  }
+  return {
+    twofaRequired: true,
+    totpAvailable: hasTotp,
+    backupCodesAvailable: true,
+    ...(allWebauthn.length > 0 && !rp.ok ? { webauthnUnavailableReason: rp.error } : {}),
+  };
+}
 
 /** Login redirects are authorized against the server's configured host table.
  * Client-side "same domain family" heuristics are unsafe on multi-tenant public
@@ -1526,7 +1673,8 @@ function safeLoginRedirect(raw: string | undefined): string | undefined {
 app.post("/api/auth/login", async (req, reply) => {
   const parsed = loginInput.safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: "Invalid input" });
-  const { username, password, token, returnUrl } = parsed.data;
+  const { username, password, token, challengeId, webauthnAssertion, remember: rawRemember, returnUrl } = parsed.data;
+  const remember = rawRemember !== false;
   const ip = clientIp(req);
 
   // Order matters: the per-source limiters run FIRST so a single IP that is already
@@ -1557,38 +1705,90 @@ app.post("/api/auth/login", async (req, reply) => {
     return reply.code(401).send({ error: "Wrong username or password." });
   }
 
-  if (row.twofaEnabled) {
-    if (!token) return reply.send({ twofaRequired: true });
-    const uid = String(row.id);
-    // Per-account 2FA lockout, independent of source IP (so rotating IPs can't
-    // multiply guesses against one account).
-    const lock = twofaFails.get(uid);
-    if (lock && lock.until > Date.now()) {
-      logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "2FA locked - too many wrong codes", ip, meta: {} });
-      return reply.code(429).send({ error: "Too many 2FA attempts. Wait a few minutes.", twofaRequired: true });
+  const uid = String(row.id);
+  const hasTotp = !!row.twofaEnabled;
+  const allWebauthn = listWebauthnCredentials(uid);
+  if (hasTotp || allWebauthn.length > 0) {
+    if (challengeId && webauthnAssertion) {
+      const lock = twofaFails.get(uid);
+      if (lock && lock.until > Date.now()) {
+        logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "2FA locked - too many wrong attempts", ip, meta: {} });
+        return reply.code(429).send({ error: "Too many 2FA attempts. Wait a few minutes.", twofaRequired: true });
+      }
+      const ch = consumeWebauthnChallenge(challengeId, "2fa", uid);
+      if (!ch) {
+        return reply.code(401).send({
+          error: "Security key challenge expired. Tap your key again.",
+          ...buildTwofaPrompt(req, uid, hasTotp, allWebauthn),
+        });
+      }
+      let cid: string | null = null;
+      try { cid = toBase64Url(fromBase64Url(webauthnAssertion.id, 1400)); } catch { cid = null; }
+      const cred = cid ? getWebauthnCredentialByCredId(cid) : null;
+      if (!cred || cred.userId !== uid) {
+        const f = twofaFails.get(uid) ?? { n: 0, until: 0 };
+        f.n += 1;
+        if (f.n >= TWOFA_MAX_FAILS) { f.until = Date.now() + TWOFA_LOCK_MS; f.n = 0; }
+        twofaFails.set(uid, f);
+        logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "Security key 2FA failed", ip, meta: {} });
+        return reply.code(401).send({
+          error: "That security key didn't match.",
+          ...buildTwofaPrompt(req, uid, hasTotp, allWebauthn),
+        });
+      }
+      const verified = verifyAssertionResponse(
+        { ...webauthnAssertion, id: cid! },
+        ch,
+        {
+          credentialId: cred.credentialId,
+          userId: cred.userId,
+          publicKeyJwk: JSON.stringify(cred.publicKeyJwk),
+          coseAlg: cred.coseAlg,
+          signCount: cred.signCount,
+          rpId: cred.rpId,
+        },
+      );
+      if (!verified.ok) {
+        const f = twofaFails.get(uid) ?? { n: 0, until: 0 };
+        f.n += 1;
+        if (f.n >= TWOFA_MAX_FAILS) { f.until = Date.now() + TWOFA_LOCK_MS; f.n = 0; }
+        twofaFails.set(uid, f);
+        if (verified.cloneSuspected) {
+          logEvent({
+            type: "security.webauthn_clone_suspected",
+            severity: "danger",
+            actor: username,
+            summary: `Rejected security key "${cred.name}" - signature counter did not advance`,
+            ip,
+            meta: { credentialId: cred.id },
+          });
+        } else {
+          logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "Security key 2FA verification failed", ip, meta: {} });
+        }
+        return reply.code(401).send({
+          error: verified.cloneSuspected ? verified.error : "Security key verification failed.",
+          ...buildTwofaPrompt(req, uid, hasTotp, allWebauthn),
+        });
+      }
+      touchWebauthnCredential(cred.credentialId, verified.newSignCount);
+      twofaFails.delete(uid);
+    } else if (token) {
+      const res = verifyUserTotpOrBackup(uid, username, token, ip);
+      if (!res.ok) {
+        return reply.code(res.status).send({
+          error: res.error,
+          ...buildTwofaPrompt(req, uid, hasTotp, allWebauthn),
+        });
+      }
+    } else {
+      return reply.send(buildTwofaPrompt(req, uid, hasTotp, allWebauthn));
     }
-    const secret = getTwofaSecret(uid);
-    // Accept a TOTP code (rejecting replay of an already-used step) or a one-time backup code.
-    const counter = secret ? verifyTotpCounter(token, secret) : -1;
-    // Reject replay of an already-consumed step (persisted, so it survives restart).
-    const totpOk = counter >= 0 && counter > getLastTotpCounter(uid);
-    const ok = totpOk || useBackupCode(uid, token);
-    if (!ok) {
-      const f = twofaFails.get(uid) ?? { n: 0, until: 0 };
-      f.n += 1;
-      if (f.n >= TWOFA_MAX_FAILS) { f.until = Date.now() + TWOFA_LOCK_MS; f.n = 0; }
-      twofaFails.set(uid, f);
-      logEvent({ type: "login.failed", severity: "warn", actor: username, summary: "Incorrect 2FA code", ip, meta: {} });
-      return reply.code(401).send({ error: "That 2FA code didn't match.", twofaRequired: true });
-    }
-    if (totpOk) setLastTotpCounter(uid, counter); // burn this step so it can't be replayed
-    twofaFails.delete(uid);
   }
 
-  const sessionToken = createSession(String(row.id), device(req), ip);
+  const sessionToken = createSession(uid, device(req), ip, { remember });
   logEvent({ type: "login.success", severity: "info", actor: username, summary: "Signed in", ip, meta: {} });
-  reply.header("set-cookie", sessionCookie(sessionToken, cookieSecure(req.protocol === "https"), authCookieDomain(req)));
-  const created = getUserById(String(row.id));
+  reply.header("set-cookie", sessionCookie(sessionToken, cookieSecure(req.protocol === "https"), authCookieDomain(req), remember));
+  const created = getUserById(uid);
   return { user: created ? withPolicyFlags(created) : created, redirectTo: safeLoginRedirect(returnUrl) };
 });
 
@@ -1672,13 +1872,14 @@ app.post("/api/auth/change-password", async (req, reply) => {
   if (parsed.data.newPassword === parsed.data.currentPassword) {
     return reply.code(400).send({ error: "Pick a password different from the current one." });
   }
+  const prevRemember = getSessionRemember(sessionTokenOf(req));
   if (!(await changePassword(u.id, parsed.data.currentPassword, parsed.data.newPassword))) {
     return reply.code(400).send({ error: "Your current password is incorrect." });
   }
   // changePassword revoked all sessions; issue a fresh one so the current client
   // stays signed in while any other (possibly stolen) sessions are now dead.
-  const fresh = createSession(u.id, device(req), clientIp(req));
-  reply.header("set-cookie", sessionCookie(fresh, cookieSecure(req.protocol === "https"), authCookieDomain(req)));
+  const fresh = createSession(u.id, device(req), clientIp(req), { remember: prevRemember });
+  reply.header("set-cookie", sessionCookie(fresh, cookieSecure(req.protocol === "https"), authCookieDomain(req), prevRemember));
   logEvent({ type: "security.password_changed", severity: "notice", actor: u.username, summary: "Changed account password", ip: clientIp(req), meta: {} });
   const changed = getUserById(u.id);
   return { ok: true, user: changed ? withPolicyFlags(changed) : changed };
@@ -1686,6 +1887,7 @@ app.post("/api/auth/change-password", async (req, reply) => {
 
 app.post("/api/auth/2fa/setup", async (req, reply) => {
   const u = currentUser(req)!;
+  if (u.twofaEnabled && !requireSudo(req, reply)) return;
   // Throttle the password reauth (shared budget with change-password). (Security audit 2026-07-12.)
   if (rateLimited(`reauth:${u.id}`, 10, LOGIN_WINDOW_MS)) return reply.code(429).send({ error: "Too many attempts — wait a minute and try again." });
   // Require the password to (re)bind 2FA so a hijacked session can't silently
@@ -1709,7 +1911,7 @@ app.post("/api/auth/2fa/verify", async (req, reply) => {
   if (!secret || enrolCounter < 0) {
     return reply.code(400).send({ error: "That code didn't match - try the current one." });
   }
-  const replacing = u.twofaEnabled;
+  const replacing = !!u.totpEnabled;
   const backupCodes = enableTwofa(u.id);
   // Burn the step used to enrol: the login path rejects any counter <= the stored one, so
   // the code the user just typed cannot be replayed at the sign-in prompt within its
@@ -1719,9 +1921,10 @@ app.post("/api/auth/2fa/verify", async (req, reply) => {
   // enabled/replaced, every earlier cookie would otherwise inherit that stronger
   // state without proving the new factor. Revoke them all and keep only this
   // verifying browser signed in with a freshly-issued session.
+  const prevRemember = getSessionRemember(sessionTokenOf(req));
   destroyUserSessions(u.id);
-  const fresh = createSession(u.id, device(req), clientIp(req));
-  reply.header("set-cookie", sessionCookie(fresh, cookieSecure(req.protocol === "https"), authCookieDomain(req)));
+  const fresh = createSession(u.id, device(req), clientIp(req), { remember: prevRemember });
+  reply.header("set-cookie", sessionCookie(fresh, cookieSecure(req.protocol === "https"), authCookieDomain(req), prevRemember));
   logEvent({
     type: replacing ? "security.2fa_replaced" : "security.2fa_enabled",
     severity: "info", actor: u.username,
@@ -1739,6 +1942,7 @@ app.get("/api/users", async (req, reply) => {
 app.post("/api/users", async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
+  if (!requireSudo(req, reply)) return;
   const body = z
     .object({
       username: z.string().min(1).max(64),
@@ -1756,6 +1960,7 @@ app.post("/api/users", async (req, reply) => {
 app.delete("/api/users/:id", async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
+  if (!requireSudo(req, reply)) return;
   const { id } = req.params as { id: string };
   if (id === admin.id) return reply.code(400).send({ error: "You can't delete your own account." });
   const target = getUserById(id);
@@ -1769,6 +1974,7 @@ app.delete("/api/users/:id", async (req, reply) => {
 app.patch("/api/users/:id/role", async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
+  if (!requireSudo(req, reply)) return;
   const { id } = req.params as { id: string };
   const parsed = z.object({
     role: z.enum(["admin", "editor", "readonly", "scoped"]),
@@ -1790,6 +1996,7 @@ app.patch("/api/users/:id/role", async (req, reply) => {
 app.post("/api/users/:id/password", async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
+  if (!requireSudo(req, reply)) return;
   const { id } = req.params as { id: string };
   const parsed = z.object({ newPassword: z.string().min(8, "Use at least 8 characters.").max(200) }).safeParse(req.body);
   if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
@@ -1805,6 +2012,7 @@ app.post("/api/users/:id/password", async (req, reply) => {
 app.post("/api/users/:id/2fa/reset", async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
+  if (!requireSudo(req, reply)) return;
   const { id } = req.params as { id: string };
   if (id === admin.id) {
     return reply.code(400).send({ error: "Use Replace 2FA for your own account so the old authenticator stays active until verification." });
@@ -1875,8 +2083,15 @@ app.get("/api/sessions", async (req, reply) => {
   const myTok = sessionTokenOf(req);
   const mySid = myTok ? sessionSid(myTok) : "";
   return listSessions().map((s) => ({
-    sid: s.sid, userId: s.userId, username: s.username, device: s.device,
-    ip: s.ip, lastActive: s.lastActive, current: s.sid === mySid,
+    sid: s.sid,
+    userId: s.userId,
+    username: s.username,
+    device: s.device,
+    ip: s.ip,
+    lastActive: s.lastActive,
+    expiresAt: s.expiresAt,
+    remember: s.remember,
+    current: s.sid === mySid,
   }));
 });
 // Revoke one session by its public sid (kills a lost/rogue login without deleting
@@ -1903,6 +2118,7 @@ registerChannelRoutes(app, routeCtx);
 registerSecurityRoutes(app, routeCtx);
 registerAgentRoutes(app, routeCtx);
 registerCertRoutes(app, routeCtx);
+registerWebauthnRoutes(app, routeCtx);
 
 // ---------- MCP server (JSON-RPC over HTTP; session or Bearer token) ----------
 app.post("/api/mcp", async (req, reply) => {

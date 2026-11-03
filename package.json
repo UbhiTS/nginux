@@ -1,6 +1,6 @@
 {
   "name": "nginux",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "description": "NginUX - a security-first, container-native control plane for an Nginx reverse proxy.",
   "workspaces": [
@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
-    "puppeteer-core": "^25.1.0",
+    "puppeteer-core": "^25.16.0",
     "vitest": "^4.1.11"
   },
   "engines": {

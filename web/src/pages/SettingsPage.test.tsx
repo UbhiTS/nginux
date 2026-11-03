@@ -63,6 +63,8 @@ function makeSettings(over: Partial<Settings> = {}): Settings {
     ssoCookieDomain: "",
     ssoRealms: "",
     ssoForwardSecret: "",
+    sessionIdleDays: 30,
+    sessionMaxDays: 90,
     logMaxMb: 10,
     logKeepFiles: 3,
     ...over,
@@ -276,5 +278,18 @@ describe("SettingsPage - accessible controls & microcopy (fix 6)", () => {
     expect(await screen.findByText(/Test notification sent successfully/i)).toBeInTheDocument();
     // The raw "Test: ok" wording is gone.
     expect(screen.queryByText(/Test: ok/i)).not.toBeInTheDocument();
+  });
+
+  it("exposes session idle timeout and max session lifetime under Login gate", async () => {
+    await renderReady();
+    const idleInput = screen.getByLabelText("Session idle timeout (days)") as HTMLInputElement;
+    const maxInput = screen.getByLabelText("Max session lifetime (days)") as HTMLInputElement;
+    expect(idleInput.value).toBe("30");
+    expect(maxInput.value).toBe("90");
+
+    await userEvent.clear(idleInput);
+    await userEvent.type(idleInput, "45");
+    expect(idleInput.value).toBe("45");
+    expect(screen.getByText(/Unsaved changes/i)).toBeInTheDocument();
   });
 });

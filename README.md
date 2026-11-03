@@ -40,9 +40,10 @@ production. One `docker compose up`, zero nginx config to write or maintain.
   services tree, plus a multi-range traffic graph (live / 1h / 4h / 1d / 7d / 30d).
 - **TLS done for you** - self-signed / internal CA out of the box, or Let's
   Encrypt via HTTP-01 / DNS-01 with auto-renewal.
-- **Security-first** - login + RFC-6238 TOTP 2FA, forward-auth gate, per-host
-  protections, GeoIP country lock, fail2ban-style auto-banning, audit log, and a
-  Security Center that scores your exposure.
+- **Security-first** - Passkeys + FIDO2 hardware security keys (WebAuthn), RFC-6238
+  TOTP 2FA + backup codes, 30d/90d sliding sessions with 15-min step-up ("Sudo Mode")
+  on crown-jewel admin actions, forward-auth gate, per-host protections, GeoIP country
+  lock, fail2ban-style auto-banning, audit log, and a Security Center that scores your exposure.
 - **First-party agent integration** - MCP server (JSON-RPC over HTTP), SSE event
   stream, signed webhooks, and scoped API tokens with risk-tiered approvals.
 - **Observability** - JSON access-log pipeline → live tail, status/latency

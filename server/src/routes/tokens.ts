@@ -6,11 +6,12 @@ import { logEvent } from "../auth.ts";
 
 // Agent API tokens (admin only).
 export function registerTokenRoutes(app: FastifyInstance, ctx: RouteCtx): void {
-  const { requireAdmin, currentUser, clientIp } = ctx;
+  const { requireAdmin, requireSudo, currentUser, clientIp } = ctx;
 
   app.get("/api/tokens", async (req, reply) => requireAdmin(req, reply) ? listTokens() : undefined);
   app.post("/api/tokens", async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
+    if (!requireSudo(req, reply)) return;
     const body = z
       .object({
         name: z.string().min(1).max(64),
@@ -24,6 +25,7 @@ export function registerTokenRoutes(app: FastifyInstance, ctx: RouteCtx): void {
   });
   app.delete("/api/tokens/:id", async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
+    if (!requireSudo(req, reply)) return;
     const { id } = req.params as { id: string };
     revokeToken(id);
     logEvent({ type: "token.revoked", severity: "notice", actor: currentUser(req)?.username ?? "admin", summary: `Revoked API token ${id}`, ip: clientIp(req), meta: { id } });

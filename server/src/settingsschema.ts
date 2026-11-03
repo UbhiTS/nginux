@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isHostname } from "./validate.ts";
+import type { Settings } from "./types.ts";
 
 // A full http(s) URL safe to interpolate into a generated nginx `return 302 <url>`
 // directive: ANCHORED (^…$) and free of the characters that could break out of the
@@ -55,8 +56,30 @@ export const settingsInput = z.object({
   // never carry quotes/;/newlines/braces. It's auto-generated hex, so a strict charset
   // is safe and closes the restore-injection sink. (Security audit 2026-07-12.)
   ssoForwardSecret: z.string().max(256).regex(/^[A-Za-z0-9._-]*$/, "Only letters, digits, dot, underscore, hyphen."),
+  sessionIdleDays: z.number().int().min(1).max(365),
+  sessionMaxDays: z.number().int().min(1).max(365),
   logMaxMb: z.number().int().min(0).max(100000),
   logKeepFiles: z.number().int().min(0).max(50),
 }).partial();
 
 export type SettingsInput = z.infer<typeof settingsInput>;
+
+/** Whether a settings patch weakens auth posture or alters SSO trust boundaries,
+ *  requiring recent step-up ("sudo") confirmation for cookie-authenticated sessions. */
+export function isSensitiveSettingsPatch(patch: Partial<Settings>, prev: Settings): boolean {
+  const secretChanged = (val: string | undefined, old: string): boolean =>
+    val !== undefined && !val.includes("••") && val !== old;
+  if (secretChanged(patch.ssoForwardSecret, prev.ssoForwardSecret)) return true;
+  if (secretChanged(patch.godaddyApiKey, prev.godaddyApiKey)) return true;
+  if (secretChanged(patch.godaddySecret, prev.godaddySecret)) return true;
+  if (secretChanged(patch.cloudflareApiToken, prev.cloudflareApiToken)) return true;
+  if (patch.ssoLoginUrl !== undefined && patch.ssoLoginUrl !== prev.ssoLoginUrl) return true;
+  if (patch.ssoCookieDomain !== undefined && patch.ssoCookieDomain !== prev.ssoCookieDomain) return true;
+  if (patch.ssoRealms !== undefined && patch.ssoRealms !== prev.ssoRealms) return true;
+  if (patch.agentAutoApprove === true && !prev.agentAutoApprove) return true;
+  if (patch.gitOpsEnabled === true && !prev.gitOpsEnabled) return true;
+  if (patch.require2faForManagers === false && prev.require2faForManagers) return true;
+  if (patch.sessionIdleDays !== undefined && patch.sessionIdleDays > prev.sessionIdleDays) return true;
+  if (patch.sessionMaxDays !== undefined && patch.sessionMaxDays > prev.sessionMaxDays) return true;
+  return false;
+}

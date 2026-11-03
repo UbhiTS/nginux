@@ -144,6 +144,10 @@ export interface Settings {
    *  check can't be called directly and bypassed. Auto-generated on first boot;
    *  rotatable from Settings → Login gate. Empty only if an admin cleared it. */
   ssoForwardSecret: string;
+  /** Sliding idle timeout (in days) for remembered browser sessions. */
+  sessionIdleDays: number;
+  /** Absolute maximum lifetime (in days) for remembered browser sessions. */
+  sessionMaxDays: number;
   /** Rotate an on-disk nginx log once it exceeds this many MB (0 = never). */
   logMaxMb: number;
   /** How many rotated log copies to keep before deleting the oldest (0 = none). */

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual, type JsonWebKey } from "node:crypto";
 import { db, getSettings, pruneAuditLog } from "./db.ts";
 import { listHosts } from "./repo.ts";
 import { generateSecret } from "./totp.ts";
@@ -24,6 +24,10 @@ export interface User {
   role: Role;
   scope: string;
   twofaEnabled: boolean;
+  /** Whether TOTP authenticator codes are active on this account. */
+  totpEnabled?: boolean;
+  /** Number of registered WebAuthn passkeys / FIDO2 security keys. */
+  passkeyCount?: number;
   mustChangePassword: boolean;
   /** Computed (not stored): this manager must enroll in 2FA before continuing,
    *  because the require2faForManagers policy is on and they have no 2FA yet. */
@@ -33,7 +37,10 @@ export interface User {
 }
 
 const SESSION_COOKIE = "nginux_session";
-const SESSION_TTL_MS = 7 * 86400_000;
+export const SUDO_TTL_MS = 15 * 60_000;
+export const UNREMEMBERED_TTL_MS = 24 * 3600_000;
+export const SESSION_TOUCH_INTERVAL_MS = 3600_000;
+export const MAX_WEBAUTHN_CREDENTIALS = 20;
 const IS_PROD = process.env.NODE_ENV === "production";
 // ---------- password hashing (scrypt) ----------
 // Async scrypt so the (deliberately expensive) KDF runs on libuv's threadpool
@@ -107,13 +114,19 @@ export async function adminSetPassword(userId: string, newPassword: string): Pro
 // ---------- user mapping ----------
 type Row = Record<string, unknown>;
 function toUser(r: Row): User {
+  const totpEnabled = !!r.twofaEnabled;
+  const passkeyCount = r.passkeyCount !== undefined
+    ? Number(r.passkeyCount)
+    : countWebauthnCredentials(String(r.id));
   return {
     id: String(r.id),
     username: String(r.username),
     email: String(r.email),
     role: r.role as Role,
     scope: String(r.scope),
-    twofaEnabled: !!r.twofaEnabled,
+    twofaEnabled: totpEnabled || passkeyCount > 0,
+    totpEnabled,
+    passkeyCount,
     mustChangePassword: !!r.mustChangePassword,
     createdAt: String(r.createdAt),
     lastLoginAt: r.lastLoginAt ? String(r.lastLoginAt) : null,
@@ -121,11 +134,15 @@ function toUser(r: Row): User {
 }
 
 export function listUsers(): User[] {
-  return (db.prepare("SELECT * FROM users ORDER BY createdAt").all() as Row[]).map(toUser);
+  return (db.prepare(
+    "SELECT u.*, (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.userId = u.id) AS passkeyCount FROM users u ORDER BY u.createdAt",
+  ).all() as Row[]).map(toUser);
 }
 
 export function getUserById(id: string): User | null {
-  const r = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as Row | undefined;
+  const r = db.prepare(
+    "SELECT u.*, (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.userId = u.id) AS passkeyCount FROM users u WHERE u.id = ?",
+  ).get(id) as Row | undefined;
   return r ? toUser(r) : null;
 }
 
@@ -161,9 +178,12 @@ export async function createUser(input: {
 
 export function deleteUser(id: string): boolean {
   const removed = db.prepare("DELETE FROM users WHERE id = ?").run(id).changes > 0;
-  // Don't leave the deleted user's sessions behind - a live cookie would
-  // otherwise keep resolving until it expired on its own.
-  if (removed) destroyUserSessions(id);
+  // Don't leave the deleted user's sessions or WebAuthn credentials behind - a
+  // live cookie or discoverable passkey would otherwise survive user deletion.
+  if (removed) {
+    destroyUserSessions(id);
+    db.prepare("DELETE FROM webauthn_credentials WHERE userId = ?").run(id);
+  }
   return removed;
 }
 
@@ -232,17 +252,44 @@ export function enableTwofa(userId: string): string[] {
   return codes;
 }
 
+/** Mint 8 one-time 80-bit backup codes if the user doesn't already have any
+ *  stored (e.g. when enrolling their very first passkey/security key without TOTP).
+ *  Returns plaintext codes once when newly minted, or null if codes already exist. */
+export function ensureBackupCodes(userId: string): string[] | null {
+  const r = db.prepare("SELECT backupCodes FROM users WHERE id = ?").get(userId) as Row | undefined;
+  if (!r) return null;
+  const before = String(r.backupCodes ?? "[]");
+  try {
+    const parsed = JSON.parse(before);
+    if (Array.isArray(parsed) && parsed.length > 0) return null;
+  } catch { /* fall through to regenerate */ }
+  const codes = Array.from({ length: 8 }, () => randomBytes(10).toString("hex"));
+  const res = db
+    .prepare("UPDATE users SET backupCodes = ? WHERE id = ? AND backupCodes = ?")
+    .run(JSON.stringify(codes.map(hashCode)), userId, before);
+  return Number(res.changes) > 0 ? codes : null;
+}
+
+/** Clear remaining backup codes when the user has removed their last 2FA factor. */
+export function clearBackupCodesIfNoFactors(userId: string): void {
+  const r = db.prepare("SELECT twofaEnabled FROM users WHERE id = ?").get(userId) as Row | undefined;
+  if (!r || r.twofaEnabled) return;
+  if (countWebauthnCredentials(userId) > 0) return;
+  db.prepare("UPDATE users SET backupCodes = '[]' WHERE id = ?").run(userId);
+}
+
 /** Administrative recovery for a user who lost their authenticator and backup
- * codes. Clears both active/pending factors and revokes every session; a manager
- * is then forced through enrollment again when the policy is enabled. */
+ * codes. Clears active/pending TOTP + WebAuthn factors and revokes every session;
+ * a manager is then forced through enrollment again when the policy is enabled. */
 export function resetTwofa(userId: string): boolean {
-  const result = db.prepare(
+  const uRes = db.prepare(
     `UPDATE users
      SET twofaSecret = NULL, twofaPendingSecret = NULL, twofaEnabled = 0,
          backupCodes = '[]', twofaLastCounter = -1
-     WHERE id = ? AND twofaEnabled = 1`,
+     WHERE id = ? AND (twofaEnabled = 1 OR twofaSecret IS NOT NULL OR twofaPendingSecret IS NOT NULL OR backupCodes != '[]')`,
   ).run(userId);
-  if (!result.changes) return false;
+  const wRes = db.prepare("DELETE FROM webauthn_credentials WHERE userId = ?").run(userId);
+  if (!uRes.changes && !wRes.changes) return false;
   destroyUserSessions(userId);
   return true;
 }
@@ -287,7 +334,120 @@ export function setLastTotpCounter(userId: string, counter: number): void {
 
 export function userNeeds2fa(username: string): boolean {
   const r = getRawByUsername(username);
-  return !!r && !!r.twofaEnabled;
+  if (!r) return false;
+  return !!r.twofaEnabled || countWebauthnCredentials(String(r.id)) > 0;
+}
+
+// ---------- WebAuthn credentials (passkeys + FIDO2 security keys) ----------
+export interface WebauthnCredentialRecord {
+  id: string;
+  userId: string;
+  credentialId: string;
+  name: string;
+  publicKeyJwk: JsonWebKey;
+  coseAlg: number;
+  signCount: number;
+  rpId: string;
+  transports: string[];
+  backedUp: boolean;
+  userVerified: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+function toWebauthnRecord(r: Row): WebauthnCredentialRecord {
+  let transports: string[] = [];
+  try {
+    const parsed = JSON.parse(String(r.transports ?? "[]"));
+    if (Array.isArray(parsed)) transports = parsed.filter((t): t is string => typeof t === "string");
+  } catch { /* ignore */ }
+  return {
+    id: String(r.id),
+    userId: String(r.userId),
+    credentialId: String(r.credentialId),
+    name: String(r.name),
+    publicKeyJwk: JSON.parse(String(r.publicKeyJwk)) as JsonWebKey,
+    coseAlg: Number(r.coseAlg),
+    signCount: Number(r.signCount ?? 0),
+    rpId: String(r.rpId),
+    transports,
+    backedUp: !!r.backedUp,
+    userVerified: !!r.userVerified,
+    createdAt: String(r.createdAt),
+    lastUsedAt: r.lastUsedAt ? String(r.lastUsedAt) : null,
+  };
+}
+
+export function countWebauthnCredentials(userId: string): number {
+  const r = db.prepare("SELECT COUNT(*) AS n FROM webauthn_credentials WHERE userId = ?").get(userId) as Row | undefined;
+  return Number(r?.n ?? 0);
+}
+
+export function listWebauthnCredentials(userId: string): WebauthnCredentialRecord[] {
+  return (db.prepare("SELECT * FROM webauthn_credentials WHERE userId = ? ORDER BY createdAt ASC").all(userId) as Row[])
+    .map(toWebauthnRecord);
+}
+
+export function getWebauthnCredentialByCredId(credentialId: string): WebauthnCredentialRecord | null {
+  const r = db.prepare("SELECT * FROM webauthn_credentials WHERE credentialId = ?").get(credentialId) as Row | undefined;
+  return r ? toWebauthnRecord(r) : null;
+}
+
+export function saveWebauthnCredential(input: {
+  userId: string;
+  credentialId: string;
+  name: string;
+  publicKeyJwk: JsonWebKey;
+  coseAlg: number;
+  signCount: number;
+  rpId: string;
+  transports: string[];
+  backedUp: boolean;
+  userVerified: boolean;
+}): WebauthnCredentialRecord {
+  const id = randomUUID();
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO webauthn_credentials
+     (id, userId, credentialId, name, publicKeyJwk, coseAlg, signCount, rpId, transports, backedUp, userVerified, createdAt, lastUsedAt)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NULL)`,
+  ).run(
+    id,
+    input.userId,
+    input.credentialId,
+    input.name,
+    JSON.stringify(input.publicKeyJwk),
+    input.coseAlg,
+    input.signCount,
+    input.rpId,
+    JSON.stringify(input.transports),
+    input.backedUp ? 1 : 0,
+    input.userVerified ? 1 : 0,
+    nowIso,
+  );
+  return toWebauthnRecord(
+    db.prepare("SELECT * FROM webauthn_credentials WHERE id = ?").get(id) as Row,
+  );
+}
+
+export function renameWebauthnCredential(userId: string, id: string, name: string): WebauthnCredentialRecord | null {
+  const res = db.prepare("UPDATE webauthn_credentials SET name = ? WHERE id = ? AND userId = ?").run(name, id, userId);
+  if (!res.changes) return null;
+  const r = db.prepare("SELECT * FROM webauthn_credentials WHERE id = ? AND userId = ?").get(id, userId) as Row | undefined;
+  return r ? toWebauthnRecord(r) : null;
+}
+
+export function deleteWebauthnCredential(userId: string, id: string): boolean {
+  return db.prepare("DELETE FROM webauthn_credentials WHERE id = ? AND userId = ?").run(id, userId).changes > 0;
+}
+
+export function touchWebauthnCredential(credentialId: string, newSignCount: number): void {
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `UPDATE webauthn_credentials
+     SET lastUsedAt = ?, signCount = CASE WHEN ? > signCount THEN ? ELSE signCount END
+     WHERE credentialId = ?`,
+  ).run(nowIso, newSignCount, newSignCount, credentialId);
 }
 
 // ---------- credential check ----------
@@ -318,20 +478,40 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'sessionTokensHashed'").get(
   }
 }
 
-export function createSession(userId: string, device: string, ip: string): string {
+export function createSession(
+  userId: string,
+  device: string,
+  ip: string,
+  opts?: { remember?: boolean },
+): string {
   const token = randomBytes(32).toString("hex");
   const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const remember = opts?.remember !== false;
+  const s = getSettings();
+  const maxMs = remember
+    ? Math.max(1, s.sessionMaxDays) * 86400_000
+    : UNREMEMBERED_TTL_MS;
+  const idleMs = remember
+    ? Math.min(maxMs, Math.max(1, s.sessionIdleDays) * 86400_000)
+    : UNREMEMBERED_TTL_MS;
   db.prepare(
-    "INSERT INTO sessions (token, userId, device, ip, createdAt, expiresAt) VALUES (?,?,?,?,?,?)",
+    `INSERT INTO sessions
+     (token, userId, device, ip, createdAt, expiresAt, lastActiveAt, maxExpiresAt, remember, elevatedUntil)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     sessionTokenHash(token),
     userId,
     device,
     ip,
-    new Date(now).toISOString(),
-    new Date(now + SESSION_TTL_MS).toISOString(),
+    nowIso,
+    new Date(now + idleMs).toISOString(),
+    nowIso,
+    new Date(now + maxMs).toISOString(),
+    remember ? 1 : 0,
+    new Date(now + SUDO_TTL_MS).toISOString(),
   );
-  db.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").run(new Date(now).toISOString(), userId);
+  db.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").run(nowIso, userId);
   return token;
 }
 
@@ -340,11 +520,86 @@ export function userForSession(token: string | undefined): User | null {
   const stored = sessionTokenHash(token);
   const s = db.prepare("SELECT * FROM sessions WHERE token = ?").get(stored) as Row | undefined;
   if (!s) return null;
-  if (Date.parse(String(s.expiresAt)) < Date.now()) {
+  const now = Date.now();
+  const expMs = Date.parse(String(s.expiresAt));
+  const maxMs = s.maxExpiresAt ? Date.parse(String(s.maxExpiresAt)) : NaN;
+  const remembered = Number(s.remember ?? 1) !== 0;
+  const settings = remembered ? getSettings() : null;
+  const createdMs = Date.parse(String(s.createdAt));
+  const lastTouch = Date.parse(String(s.lastActiveAt || s.createdAt));
+  const policyIdleMs = settings && Number.isFinite(lastTouch)
+    ? lastTouch + Math.max(1, settings.sessionIdleDays) * 86400_000
+    : Infinity;
+  const policyMaxMs = settings && Number.isFinite(createdMs)
+    ? createdMs + Math.max(1, settings.sessionMaxDays) * 86400_000
+    : Infinity;
+  const effectiveExpMs = Math.min(expMs, policyIdleMs);
+  const effectiveMaxMs = Number.isFinite(maxMs) ? Math.min(maxMs, policyMaxMs) : policyMaxMs;
+  if (!Number.isFinite(effectiveExpMs) || effectiveExpMs <= now || (Number.isFinite(effectiveMaxMs) && effectiveMaxMs <= now)) {
     destroySession(token);
     return null;
   }
-  return getUserById(String(s.userId));
+  const user = getUserById(String(s.userId));
+  if (!user) {
+    destroySession(token);
+    return null;
+  }
+  // Sliding idle expiry for remembered sessions, throttled to once per hour so
+  // high-frequency nginx auth_request subrequests stay pure reads.
+  if (remembered && settings) {
+    if (!Number.isFinite(lastTouch) || now - lastTouch >= SESSION_TOUCH_INTERVAL_MS) {
+      const idleMs = Math.max(1, settings.sessionIdleDays) * 86400_000;
+      const capMs = Number.isFinite(effectiveMaxMs) ? effectiveMaxMs : now + idleMs;
+      if (capMs > now) {
+        const nextMs = Math.min(capMs, now + idleMs);
+        db.prepare(
+          `UPDATE sessions
+           SET lastActiveAt = ?, expiresAt = ?,
+               maxExpiresAt = CASE WHEN maxExpiresAt = '' THEN ? ELSE maxExpiresAt END
+           WHERE token = ?`,
+        ).run(new Date(now).toISOString(), new Date(nextMs).toISOString(), new Date(capMs).toISOString(), stored);
+      }
+    }
+  }
+  return user;
+}
+
+/** Whether an existing session was created with "Keep me signed in" enabled.
+ *  Used when rotating a session on password/2FA changes so an unremembered 24h
+ *  session on a shared machine is never silently upgraded to a 90-day session. */
+export function getSessionRemember(token: string | undefined): boolean {
+  if (!token) return true;
+  const r = db.prepare("SELECT remember FROM sessions WHERE token = ?").get(sessionTokenHash(token)) as Row | undefined;
+  if (!r) return true;
+  return Number(r.remember ?? 1) !== 0;
+}
+
+/** True when this browser session authenticated or stepped up within the last 15 mins. */
+export function isSessionElevated(token: string | undefined): boolean {
+  if (!token) return false;
+  const stored = sessionTokenHash(token);
+  const now = Date.now();
+  const s = db.prepare("SELECT expiresAt, maxExpiresAt, elevatedUntil FROM sessions WHERE token = ?").get(stored) as Row | undefined;
+  if (!s || !s.elevatedUntil) return false;
+  const expMs = Date.parse(String(s.expiresAt));
+  const maxMs = s.maxExpiresAt ? Date.parse(String(s.maxExpiresAt)) : NaN;
+  if (!Number.isFinite(expMs) || expMs <= now || (Number.isFinite(maxMs) && maxMs <= now)) return false;
+  const until = Date.parse(String(s.elevatedUntil));
+  return Number.isFinite(until) && until > now;
+}
+
+/** Extend step-up ("sudo") elevation on an active session. Returns the new ISO timestamp. */
+export function elevateSession(token: string | undefined, ttlMs = SUDO_TTL_MS): string | null {
+  if (!token) return null;
+  const stored = sessionTokenHash(token);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const untilIso = new Date(now + ttlMs).toISOString();
+  const res = db.prepare(
+    `UPDATE sessions SET elevatedUntil = ?
+     WHERE token = ? AND expiresAt > ? AND (maxExpiresAt = '' OR maxExpiresAt > ?)`,
+  ).run(untilIso, stored, nowIso, nowIso);
+  return Number(res.changes) > 0 ? untilIso : null;
 }
 
 export function destroySession(token: string): void {
@@ -361,16 +616,26 @@ export function sessionSid(token: string): string {
   return createHash("sha256").update(token).digest("hex").slice(0, 16);
 }
 
-export function listSessions(): Array<{ token: string; sid: string; userId: string; username: string; device: string; ip: string; lastActive: string }> {
+export function listSessions(): Array<{
+  token: string;
+  sid: string;
+  userId: string;
+  username: string;
+  device: string;
+  ip: string;
+  lastActive: string;
+  expiresAt: string;
+  remember: boolean;
+}> {
   const nowIso = new Date().toISOString();
   const rows = db
     .prepare(
-      `SELECT s.token, s.userId, s.device, s.ip, s.createdAt, u.username
+      `SELECT s.token, s.userId, s.device, s.ip, s.createdAt, s.lastActiveAt, s.expiresAt, s.remember, u.username
        FROM sessions s JOIN users u ON u.id = s.userId
-       WHERE s.expiresAt > ?
+       WHERE s.expiresAt > ? AND (s.maxExpiresAt = '' OR s.maxExpiresAt > ?)
        ORDER BY s.createdAt DESC`,
     )
-    .all(nowIso) as Row[];
+    .all(nowIso, nowIso) as Row[];
   return rows.map((r) => ({
     token: String(r.token),
     sid: String(r.token).slice(0, 16),
@@ -378,7 +643,9 @@ export function listSessions(): Array<{ token: string; sid: string; userId: stri
     username: String(r.username),
     device: String(r.device),
     ip: String(r.ip),
-    lastActive: String(r.createdAt),
+    lastActive: String(r.lastActiveAt || r.createdAt),
+    expiresAt: String(r.expiresAt),
+    remember: Number(r.remember ?? 1) !== 0,
   }));
 }
 
@@ -459,8 +726,10 @@ export function cookieSecure(isHttps: boolean): boolean {
 // Empty keeps the cookie host-only (single host).
 const domainAttr = (domain: string) => (domain ? `; Domain=${domain}` : "");
 
-export function sessionCookie(token: string, secure = false, domain = ""): string {
-  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+export function sessionCookie(token: string, secure = false, domain = "", remember = true): string {
+  const maxAge = remember
+    ? Math.max(1, getSettings().sessionMaxDays) * 86400
+    : Math.floor(UNREMEMBERED_TTL_MS / 1000);
   return `${SESSION_COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${domainAttr(domain)}${secure ? "; Secure" : ""}`;
 }
 export function clearCookie(secure = false, domain = ""): string {
@@ -570,7 +839,10 @@ export function securityOverview() {
     exposed,
     unprotected,
     failedLogins24h: failed24h,
-    activeSessions: (db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE expiresAt > ?").get(new Date().toISOString()) as Row).n as number,
+    activeSessions: (() => {
+      const nowIso = new Date().toISOString();
+      return (db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE expiresAt > ? AND (maxExpiresAt = '' OR maxExpiresAt > ?)").get(nowIso, nowIso) as Row).n as number;
+    })(),
   };
 }
 

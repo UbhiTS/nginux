@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "./db.ts";
-import { hostInput } from "./hostschema.ts";
+import { hostPatchInput } from "./hostschema.ts";
 import type { ProxyHost } from "./types.ts";
 
 // A security profile is a stored, named bundle of a host's security-subset fields
@@ -19,7 +19,7 @@ export type SecurityProfileKey = (typeof SECURITY_PROFILE_KEYS)[number];
 
 // Reuse hostInput's per-field validation for exactly this subset, all optional.
 const pickShape = Object.fromEntries(SECURITY_PROFILE_KEYS.map((k) => [k, true])) as Record<SecurityProfileKey, true>;
-export const profileFieldsSchema = hostInput.pick(pickShape).partial();
+export const profileFieldsSchema = hostPatchInput.pick(pickShape);
 export type ProfileFields = z.infer<typeof profileFieldsSchema>;
 
 export const profileInput = z.object({
@@ -27,6 +27,12 @@ export const profileInput = z.object({
   description: z.string().max(256).default(""),
   fields: profileFieldsSchema.default({}),
 });
+
+export const profileUpdateInput = z.object({
+  name: z.string().min(1).max(64),
+  description: z.string().max(256),
+  fields: profileFieldsSchema,
+}).partial();
 
 export interface SecurityProfile {
   id: string;

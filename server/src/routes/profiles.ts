@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { RouteCtx } from "./context.ts";
-import { createProfile, deleteProfile, getProfile, listProfiles, profileInput, profilePatch, updateProfile } from "../profiles.ts";
+import { createProfile, deleteProfile, getProfile, listProfiles, profileInput, profilePatch, profileUpdateInput, updateProfile } from "../profiles.ts";
 import { getHost, updateHost } from "../repo.ts";
 import { applyConfig } from "../nginx.ts";
 import { snapshot } from "../versioning.ts";
@@ -25,7 +25,7 @@ export function registerProfileRoutes(app: FastifyInstance, ctx: RouteCtx): void
   app.put("/api/security-profiles/:id", async (req, reply) => {
     if (!requireRole(req, reply, "admin", "editor")) return;
     const { id } = req.params as { id: string };
-    const parsed = profileInput.partial().safeParse(req.body);
+    const parsed = profileUpdateInput.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
     const p = updateProfile(id, parsed.data);
     if (!p) return reply.code(404).send({ error: "Profile not found" });

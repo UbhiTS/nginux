@@ -6,7 +6,7 @@ import { listWebhooks } from "../events.ts";
 
 // Agent tool catalog, approval queue, and the agents overview counters.
 export function registerAgentRoutes(app: FastifyInstance, ctx: RouteCtx): void {
-  const { requireAdmin, currentUser } = ctx;
+  const { requireAdmin, requireSudo, currentUser } = ctx;
 
   // Admin-only, matching its sibling routes: the catalog exposes every tool's schema
   // + tier + adminOnly flag (incl. security tools), which readonly/scoped users must
@@ -20,6 +20,8 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: RouteCtx): void {
   app.post("/api/agents/approvals/:id/approve", async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
     const { id } = req.params as { id: string };
+    const pending = listApprovals("pending").find((a) => a.id === id);
+    if (pending?.tier === "high" && !requireSudo(req, reply)) return;
     const ap = await decideApproval(id, true, currentUser(req)?.username ?? "admin");
     if (!ap) return reply.code(404).send({ error: "Approval not found" });
     return ap;

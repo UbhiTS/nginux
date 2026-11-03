@@ -4,7 +4,7 @@ import { applyUpdate, checkForUpdate, simulateStaleBuild, updateStatus } from ".
 
 // Self-update (admin only; agents have no tool for this on purpose).
 export function registerUpdateRoutes(app: FastifyInstance, ctx: RouteCtx): void {
-  const { requireAdmin } = ctx;
+  const { requireAdmin, requireSudo } = ctx;
 
   app.get("/api/update/status", async (req, reply) => {
     if (!requireAdmin(req, reply)) return;
@@ -23,6 +23,7 @@ export function registerUpdateRoutes(app: FastifyInstance, ctx: RouteCtx): void 
   app.post("/api/update/apply", async (req, reply) => {
     const admin = requireAdmin(req, reply);
     if (!admin) return;
+    if (!requireSudo(req, reply)) return;
     const result = await applyUpdate(admin.username);
     return reply.code(result.ok ? 200 : 422).send(result);
   });

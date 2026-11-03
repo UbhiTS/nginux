@@ -1,6 +1,6 @@
 {
   "name": "@nginux/web",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,7 +24,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^29.1.1",
     "typescript": "^5.7.2",
-    "vite": "^6.0.7",
+    "vite": "^6.4.5",
     "vitest": "^4.1.10"
   }
 }

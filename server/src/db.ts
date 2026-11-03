@@ -108,12 +108,32 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS sessions (
-    token     TEXT PRIMARY KEY,
-    userId    TEXT NOT NULL,
-    device    TEXT NOT NULL DEFAULT '',
-    ip        TEXT NOT NULL DEFAULT '',
-    createdAt TEXT NOT NULL,
-    expiresAt TEXT NOT NULL
+    token         TEXT PRIMARY KEY,
+    userId        TEXT NOT NULL,
+    device        TEXT NOT NULL DEFAULT '',
+    ip            TEXT NOT NULL DEFAULT '',
+    createdAt     TEXT NOT NULL,
+    expiresAt     TEXT NOT NULL,
+    lastActiveAt  TEXT NOT NULL DEFAULT '',
+    maxExpiresAt  TEXT NOT NULL DEFAULT '',
+    remember      INTEGER NOT NULL DEFAULT 1,
+    elevatedUntil TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id           TEXT PRIMARY KEY,
+    userId       TEXT NOT NULL,
+    credentialId TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    publicKeyJwk TEXT NOT NULL,
+    coseAlg      INTEGER NOT NULL,
+    signCount    INTEGER NOT NULL DEFAULT 0,
+    rpId         TEXT NOT NULL,
+    transports   TEXT NOT NULL DEFAULT '[]',
+    backedUp     INTEGER NOT NULL DEFAULT 0,
+    userVerified INTEGER NOT NULL DEFAULT 0,
+    createdAt    TEXT NOT NULL,
+    lastUsedAt   TEXT
   );
 
   CREATE TABLE IF NOT EXISTS audit_events (
@@ -241,6 +261,7 @@ db.exec(`
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sessions_userId   ON sessions(userId);
   CREATE INDEX IF NOT EXISTS idx_sessions_expiresAt ON sessions(expiresAt);
+  CREATE INDEX IF NOT EXISTS idx_webauthn_userId   ON webauthn_credentials(userId);
   CREATE INDEX IF NOT EXISTS idx_audit_type_ts      ON audit_events(type, ts);
   CREATE INDEX IF NOT EXISTS idx_audit_ts           ON audit_events(ts);
   CREATE INDEX IF NOT EXISTS idx_client_certs_host  ON client_certs(hostId);
@@ -290,6 +311,11 @@ function runMigrations(): void {
   addColumnIfMissing("users", "twofaPendingSecret", "TEXT");
   // Per-user persistent notification dismissals across browsers/devices/origins.
   addColumnIfMissing("users", "dismissedNotifications", "TEXT NOT NULL DEFAULT '[]'");
+  // Long sliding sessions + 15-min step-up ("sudo") window on session rows.
+  addColumnIfMissing("sessions", "lastActiveAt", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing("sessions", "maxExpiresAt", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing("sessions", "remember", "INTEGER NOT NULL DEFAULT 1");
+  addColumnIfMissing("sessions", "elevatedUntil", "TEXT NOT NULL DEFAULT ''");
   // Older webhook-created audit summaries stored the full URL, including path/
   // query credentials. Redact those historical rows once; new events record only
   // scheme + host/port at the route boundary.
@@ -319,7 +345,7 @@ export function pruneAuditLog(retainDays = Number(process.env.NGINUX_AUDIT_RETAI
   ).run(hardCap).changes);
   // Opportunistically reap expired browser sessions and old decided agent approvals
   // so neither table grows without bound over months of uptime.
-  db.prepare("DELETE FROM sessions WHERE expiresAt <= ?").run(nowIso);
+  db.prepare("DELETE FROM sessions WHERE expiresAt <= ? OR (maxExpiresAt != '' AND maxExpiresAt <= ?)").run(nowIso, nowIso);
   db.prepare("DELETE FROM approvals WHERE status IN ('executed', 'denied') AND ts < ?").run(cutoff);
   return removed;
 }
@@ -414,6 +440,8 @@ const DEFAULT_SETTINGS: Settings = {
   ssoCookieDomain: "",
   ssoRealms: "",
   ssoForwardSecret: "",
+  sessionIdleDays: 30,
+  sessionMaxDays: 90,
   logMaxMb: 50,
   logKeepFiles: 6,
 };
@@ -440,6 +468,12 @@ export function getSettings(): Settings {
   merged.agentAutoApprove = String(merged.agentAutoApprove) === "true";
   merged.require2faForManagers = String(merged.require2faForManagers) === "true";
   merged.gitOpsEnabled = String(merged.gitOpsEnabled) === "true";
+  const clampDays = (v: unknown, fallback: number): number => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n >= 1 ? Math.min(365, n) : fallback;
+  };
+  merged.sessionIdleDays = clampDays(merged.sessionIdleDays, 30);
+  merged.sessionMaxDays = clampDays(merged.sessionMaxDays, 90);
   merged.logMaxMb = Number(merged.logMaxMb) || 0; // stored as string
   merged.logKeepFiles = Number(merged.logKeepFiles) || 0;
   return merged as unknown as Settings;

@@ -4,8 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { Login } from "./Login.tsx";
 import { api } from "../api.ts";
 
-// Login only touches the backend through api.login (on submit); nothing on mount.
-vi.mock("../api.ts", () => ({ api: { login: vi.fn() } }));
+// Login touches the backend through api.login and optional passkey endpoints on submit; nothing on mount.
+vi.mock("../api.ts", () => ({
+  api: {
+    login: vi.fn(),
+    webauthnLoginOptions: vi.fn(),
+    webauthnLoginVerify: vi.fn(),
+  },
+}));
 
 const sampleUser = {
   id: "u1",
@@ -157,5 +163,41 @@ describe("Login", () => {
     expect(screen.getByText("6-digit code")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /verify/i })).toBeInTheDocument();
     expect(onSignedIn).not.toHaveBeenCalled();
+  });
+
+  it("passes { remember: false } when 'Keep me logged in on this device' is unchecked", async () => {
+    vi.mocked(api.login).mockResolvedValue({ user: sampleUser });
+    render(<Login onSignedIn={() => {}} />);
+
+    const rememberBox = screen.getByRole("checkbox", { name: /keep me logged in on this device/i });
+    expect(rememberBox).toBeChecked();
+    await userEvent.click(rememberBox);
+    expect(rememberBox).not.toBeChecked();
+
+    await userEvent.type(screen.getByRole("textbox"), "admin");
+    await userEvent.type(passwordInput(), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(api.login).toHaveBeenCalledWith("admin", "hunter2", undefined, undefined, { remember: false });
+  });
+
+  it("lets the user switch to a backup code on the 2FA step", async () => {
+    vi.mocked(api.login)
+      .mockResolvedValueOnce({ twofaRequired: true, totpAvailable: true, backupCodesAvailable: true })
+      .mockResolvedValueOnce({ user: sampleUser });
+    const onSignedIn = vi.fn();
+    render(<Login onSignedIn={onSignedIn} />);
+
+    await userEvent.type(screen.getByRole("textbox"), "admin");
+    await userEvent.type(passwordInput(), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await userEvent.click(await screen.findByRole("button", { name: /use a backup code/i }));
+    const backupField = screen.getByLabelText("Backup code");
+    await userEvent.type(backupField, "a1b2c3d4e5f60718293a");
+    await userEvent.click(screen.getByRole("button", { name: /verify/i }));
+
+    expect(api.login).toHaveBeenLastCalledWith("admin", "hunter2", "a1b2c3d4e5f60718293a", undefined);
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith(sampleUser));
   });
 });

@@ -38,6 +38,8 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [detecting, setDetecting] = useState(false);
+  const [idleDaysDraft, setIdleDaysDraft] = useState<string | null>(null);
+  const [maxDaysDraft, setMaxDaysDraft] = useState<string | null>(null);
   const uid = useId();
 
   // Auto-detect the public IP (and home country) via an outbound lookup, filling
@@ -190,6 +192,52 @@ export function SettingsPage({
               <label htmlFor={`${uid}-realms`}>Extra login realms (for services on a second base domain)</label>
               <RealmsEditor value={settings.ssoRealms} onChange={(v) => update({ ssoRealms: v })} firstId={`${uid}-realms`} />
               <div className="hint">Only needed if you gate services on a <b>different</b> base domain. Each realm gives that domain its own sign-in portal + cookie, so it doesn't loop back here. Leave empty for a single-domain setup.</div>
+            </div>
+            <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+              <Field
+                label="Session idle timeout (days)"
+                hint={<>Remembered devices stay signed in while active; idle sessions expire after this many days (1-365, default <b>30</b>).</>}
+              >
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={idleDaysDraft ?? String(settings.sessionIdleDays)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setIdleDaysDraft(raw);
+                    if (raw.trim() === "") return;
+                    const parsed = Math.floor(Number(raw));
+                    if (!Number.isFinite(parsed)) return;
+                    const n = Math.min(365, Math.max(1, parsed));
+                    update({ sessionIdleDays: n, ...(n > settings.sessionMaxDays ? { sessionMaxDays: n } : {}) });
+                  }}
+                  onBlur={() => setIdleDaysDraft(null)}
+                />
+              </Field>
+              <Field
+                label="Max session lifetime (days)"
+                hint={<>Hard re-login cap for remembered devices, even if used daily (1-365, default <b>90</b>). Unchecked "Keep me logged in" sessions expire after 24 hrs.</>}
+              >
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={maxDaysDraft ?? String(settings.sessionMaxDays)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setMaxDaysDraft(raw);
+                    if (raw.trim() === "") return;
+                    const parsed = Math.floor(Number(raw));
+                    if (!Number.isFinite(parsed)) return;
+                    const n = Math.min(365, Math.max(1, parsed));
+                    update({ sessionMaxDays: n, ...(n < settings.sessionIdleDays ? { sessionIdleDays: n } : {}) });
+                  }}
+                  onBlur={() => setMaxDaysDraft(null)}
+                />
+              </Field>
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
               <label htmlFor={`${uid}-secret`}>Forward-auth secret</label>

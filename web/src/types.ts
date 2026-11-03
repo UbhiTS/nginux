@@ -76,6 +76,8 @@ export interface Settings {
   ssoCookieDomain: string;
   ssoRealms: string;
   ssoForwardSecret: string;
+  sessionIdleDays: number;
+  sessionMaxDays: number;
   logMaxMb: number;
   logKeepFiles: number;
 }

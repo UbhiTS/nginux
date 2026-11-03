@@ -20,6 +20,7 @@ import { Login } from "./pages/Login.tsx";
 import { ChangePassword } from "./pages/ChangePassword.tsx";
 import { Enable2fa } from "./pages/Enable2fa.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
+import { SudoModal } from "./components/SudoModal.tsx";
 
 export type RouteName =
   | "dashboard" | "services" | "host" | "wizard" | "certs"
@@ -203,6 +204,7 @@ export function App() {
       />
       <Sidebar open={drawerOpen} hosts={hosts} route={route} navigate={navigate} theme={theme} user={user} onLogout={logout} onClose={() => setDrawerOpen(false)} onOpenPalette={() => setPaletteOpen(true)} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} hosts={hosts} navigate={navigate} />
+      <SudoModal user={user} />
       <div className="main">
         <Notifications />
         {route.name === "dashboard" && <Dashboard hosts={hosts} navigate={navigate} loadError={loadError} onRetry={reload} hostsLoaded={hostsLoaded} />}

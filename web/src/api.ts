@@ -18,8 +18,17 @@ export interface AppNotification {
 }
 
 export const AUTH_REQUIRED_EVENT = "nginux:auth-required";
+export const SUDO_REQUIRED_EVENT = "nginux:sudo-required";
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+export interface SudoEventDetail {
+  message: string;
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
+const LOGIN_PATHS = new Set(["/auth/login", "/auth/webauthn/login/options", "/auth/webauthn/login/verify"]);
+
+async function req<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   const headers = new Headers(init?.headers);
   // Only declare a JSON body when we're actually sending one. Otherwise Fastify
   // rejects bodyless requests (every DELETE, and action POSTs like logout/renew)
@@ -32,12 +41,14 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     // If a live session expires (or the container is replaced with a fresh data
     // volume), leave the stale authenticated shell and return to sign-in. Login
     // itself intentionally uses 401 for bad credentials, so don't rebroadcast it.
-    if (res.status === 401 && path !== "/auth/login" && typeof window !== "undefined") {
+    if (res.status === 401 && !LOGIN_PATHS.has(path) && typeof window !== "undefined") {
       window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
     let detail = res.statusText;
+    let sudoRequired = false;
     try {
       const body = await res.json();
+      sudoRequired = body?.sudoRequired === true;
       detail = typeof body.error === "string"
         ? body.error
         : body.error
@@ -45,6 +56,25 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
           : detail;
     } catch {
       /* ignore */
+    }
+    // Long-session step-up ("sudo"): when a crown-jewel mutation asks for fresh
+    // identity confirmation and SudoModal is mounted (calls preventDefault), wait
+    // for confirmation and transparently replay the original request once.
+    if (res.status === 403 && !retried && sudoRequired && path !== "/auth/sudo" && typeof window !== "undefined") {
+      let resolve!: () => void;
+      let reject!: (err: Error) => void;
+      const wait = new Promise<void>((resFn, rejFn) => {
+        resolve = resFn;
+        reject = rejFn;
+      });
+      const ev = new CustomEvent<SudoEventDetail>(SUDO_REQUIRED_EVENT, {
+        cancelable: true,
+        detail: { message: detail, resolve, reject },
+      });
+      if (!window.dispatchEvent(ev)) {
+        await wait;
+        return req<T>(path, init, true);
+      }
     }
     throw new Error(detail);
   }
@@ -107,10 +137,16 @@ export const api = {
 
   // ---- auth ----
   me: () => req<AuthUser>("/auth/me"),
-  login: (username: string, password: string, token?: string, returnUrl?: string) =>
-    req<{ user?: AuthUser; twofaRequired?: boolean; redirectTo?: string }>("/auth/login", {
+  login: (
+    username: string,
+    password: string,
+    token?: string,
+    returnUrl?: string,
+    opts?: { remember?: boolean; challengeId?: string; webauthnAssertion?: unknown },
+  ) =>
+    req<LoginResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username, password, token, returnUrl }),
+      body: JSON.stringify({ username, password, token, returnUrl, ...(opts ?? {}) }),
     }),
   logout: () => req<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   changePassword: (currentPassword: string, newPassword: string) =>
@@ -124,6 +160,44 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
+
+  // ---- passkeys / security keys (WebAuthn) + step-up sudo ----
+  webauthnLoginOptions: () =>
+    req<{ challengeId: string; publicKey: Record<string, unknown> }>("/auth/webauthn/login/options", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  webauthnLoginVerify: (body: { challengeId: string; credential: unknown; remember?: boolean; returnUrl?: string }) =>
+    req<{ user: AuthUser; redirectTo?: string }>("/auth/webauthn/login/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  webauthnCredentials: () => req<WebauthnCredentialInfo[]>("/auth/webauthn/credentials"),
+  webauthnRegisterOptions: (body?: {
+    password?: string;
+    attachment?: "platform" | "cross-platform" | "any";
+    residentKey?: "required" | "preferred" | "discouraged";
+  }) =>
+    req<{ challengeId: string; publicKey: Record<string, unknown> }>("/auth/webauthn/register/options", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  webauthnRegisterVerify: (body: { challengeId: string; name: string; credential: unknown }) =>
+    req<{ ok: boolean; credential: WebauthnCredentialInfo; backupCodes: string[] | null; user: AuthUser }>(
+      "/auth/webauthn/register/verify",
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+  renameWebauthnCredential: (id: string, name: string) =>
+    req<{ ok: boolean; credential: WebauthnCredentialInfo }>(
+      `/auth/webauthn/credentials/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify({ name }) },
+    ),
+  deleteWebauthnCredential: (id: string) =>
+    req<{ ok: boolean; user: AuthUser }>(`/auth/webauthn/credentials/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  sudoOptions: () =>
+    req<SudoOptionsResponse>("/auth/sudo/options", { method: "POST", body: JSON.stringify({}) }),
+  sudoVerify: (body: { challengeId?: string; credential?: unknown; password?: string; token?: string }) =>
+    req<{ ok: boolean; elevatedUntil: string }>("/auth/sudo", { method: "POST", body: JSON.stringify(body) }),
 
   // ---- users / security ----
   users: () => req<AuthUser[]>("/users"),
@@ -486,11 +560,44 @@ export interface AuthUser {
   role: "admin" | "editor" | "readonly" | "scoped";
   scope: string;
   twofaEnabled: boolean;
+  totpEnabled?: boolean;
+  passkeyCount?: number;
   mustChangePassword: boolean;
   /** Computed: this manager must enroll in 2FA before continuing (policy). */
   mustEnable2fa?: boolean;
   createdAt: string;
   lastLoginAt: string | null;
+}
+
+export interface LoginResponse {
+  user?: AuthUser;
+  twofaRequired?: boolean;
+  totpAvailable?: boolean;
+  backupCodesAvailable?: boolean;
+  webauthnUnavailableReason?: string;
+  webauthn?: { challengeId: string; publicKey: Record<string, unknown> };
+  redirectTo?: string;
+}
+
+export interface WebauthnCredentialInfo {
+  id: string;
+  name: string;
+  coseAlg: number;
+  rpId: string;
+  transports: string[];
+  backedUp: boolean;
+  userVerified: boolean;
+  signCount: number;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface SudoOptionsResponse {
+  elevated: boolean;
+  methods: { webauthn: boolean; password: boolean; totpRequired: boolean; totpAvailable?: boolean };
+  challengeId?: string;
+  publicKey?: Record<string, unknown>;
+  webauthnUnavailableReason?: string;
 }
 
 export interface Session {
@@ -503,6 +610,8 @@ export interface Session {
   device: string;
   ip: string;
   lastActive: string;
+  expiresAt?: string;
+  remember?: boolean;
 }
 
 export interface AuditEvent {

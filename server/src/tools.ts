@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db, getSettings, maskSecretSettings, redactSettings, saveSettings } from "./db.ts";
+import { db, getSettings, maskSecretSettings, redactSettings, saveSettings, SECRET_SETTING_KEYS } from "./db.ts";
 import { listEvents, listUsers, logEvent, scopedAllows, securityExposure, securityOverview, type User } from "./auth.ts";
 import { createHost, deleteHost, getHost, getHostByDomain, getTopology, listHosts, updateHost } from "./repo.ts";
 import { deleteCert, ensureCert, getCert, getCertDetails, issue, listCerts, setAutoRenew } from "./certs.ts";
@@ -16,13 +16,14 @@ import {
   controlPlaneTargetError,
   frontsControlPlane,
   hostInput,
+  hostPatchInput,
   isControlPlaneDomain,
   normalizeProtocolFields,
   protocolCapabilityError,
   protocolSupportsHttpControls,
   publishesThisControlPlane,
 } from "./hostschema.ts";
-import { settingsInput } from "./settingsschema.ts";
+import { isSensitiveSettingsPatch, settingsInput } from "./settingsschema.ts";
 import type { ProxyHost } from "./types.ts";
 
 // Agents reach updateHost/createHost WITHOUT the REST zod schema, so validate
@@ -92,7 +93,7 @@ export function sanitizeHostPatch(raw: Record<string, unknown>): Partial<ProxyHo
     candidate[k] = v;
   }
   // 2. Validate the remainder with the shared schema (partial: only-present fields).
-  const parsed = hostInput.partial().safeParse(candidate);
+  const parsed = hostPatchInput.safeParse(candidate);
   if (!parsed.success) {
     throw new Error(parsed.error.issues.map((i) => i.message).join("; ") || "Invalid host patch.");
   }
@@ -100,7 +101,7 @@ export function sanitizeHostPatch(raw: Record<string, unknown>): Partial<ProxyHo
 }
 
 export type Tier = "read" | "low" | "medium" | "high";
-export type Principal = AgentPrincipal | { kind: "user"; name: string; scopes: Scope[]; user: User };
+export type Principal = AgentPrincipal | { kind: "user"; name: string; scopes: Scope[]; user: User; elevated?: boolean };
 
 export interface Tool {
   name: string;
@@ -548,14 +549,22 @@ export const TOOLS: Record<string, Tool> = {
       const keys = a.patch && typeof a.patch === "object" ? Object.keys(a.patch as Record<string, unknown>).slice(0, 20) : [];
       return `update settings: ${keys.join(", ") || "(empty patch)"}`;
     },
-    handler: async (a) => {
+    handler: async (a, principal) => {
       const raw = (a.patch as Record<string, unknown>) ?? {};
+      const cleaned: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if ((SECRET_SETTING_KEYS as readonly string[]).includes(k) && typeof v === "string" && v.includes("••")) continue;
+        cleaned[k] = v;
+      }
       // Validate through the SAME schema as REST (settingsschema.ts): unknown keys
       // are stripped, and every accepted field is bounds/charset/enum-checked - so
       // the agent path can safely accept the full settings surface without drift.
-      const parsed = settingsInput.safeParse(raw);
+      const parsed = settingsInput.safeParse(cleaned);
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") || "Invalid settings patch.");
       const prev = getSettings();
+      if (principal?.kind === "user" && !principal.elevated && isSensitiveSettingsPatch(parsed.data, prev)) {
+        throw new Error("Confirm your identity (sudo) before changing sensitive security settings.");
+      }
       saveSettings(parsed.data);
       writeGeoipConf();
       const apply = await applyConfig();

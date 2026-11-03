@@ -82,58 +82,105 @@ export const validPreset = (s: string): boolean => Object.hasOwn(PRESETS, s);
 // config verbatim and every applyConfig() then runs `nginx -t` + reload over it. Without
 // a cap a single write could be ~2 MB (the global bodyLimit), bloating the config on
 // every reload. (Security audit 2026-07-12.)
-const ipListField = z.string().max(4096).default("").refine(validIpList, "IP allow/deny entries must be valid IPv4/IPv6 addresses or CIDRs.");
-const customHeadersField = z.string().max(8192).default("").refine(validCustomHeaders, 'Custom headers must be "Header-Name: value" per line (no quotes, backslashes, or nginx variables).');
-const pathRulesField = z.string().max(8192).default("").refine(validPathRules, 'Path rules must be "/path host:port" per line.');
-const upstreamsField = z.string().max(8192).default("").refine(validUpstreams, 'Upstream targets must be "host:port" per line.');
-const customNginxField = z.string().max(8192).default("").refine(validCustomNginx, "Custom nginx directives may not contain { or }.");
+const ipListField = z.string().max(4096).refine(validIpList, "IP allow/deny entries must be valid IPv4/IPv6 addresses or CIDRs.");
+const customHeadersField = z.string().max(8192).refine(validCustomHeaders, 'Custom headers must be "Header-Name: value" per line (no quotes, backslashes, or nginx variables).');
+const pathRulesField = z.string().max(8192).refine(validPathRules, 'Path rules must be "/path host:port" per line.');
+const upstreamsField = z.string().max(8192).refine(validUpstreams, 'Upstream targets must be "host:port" per line.');
+const customNginxField = z.string().max(8192).refine(validCustomNginx, "Custom nginx directives may not contain { or }.");
 
-export const hostInput = z.object({
+const hostFields = {
   name: z.string().min(1).max(100).refine(validName, "Name may not contain ; { } or line breaks."),
-  iconUrl: z.string().max(4096).refine(validIconUrl, "Icon must be a dashboard-icons URL or an uploaded image.").default(""),
+  iconUrl: z.string().max(4096).refine(validIconUrl, "Icon must be a dashboard-icons URL or an uploaded image."),
   domain: z.string().min(1).max(253).refine(isHostname, "Invalid domain/hostname."),
-  forwardScheme: z.enum(["http", "https"]).default("http"),
+  forwardScheme: z.enum(["http", "https"]),
   forwardHost: z.string().min(1).max(253)
     .refine(isHost, "Invalid forward host (must be a hostname or IP).")
     .refine((s) => !isDangerousHost(s), "Cloud metadata, link-local, and unspecified proxy targets are not allowed."),
   forwardPort: z.number().int().min(1).max(65535),
-  upstreamTlsVerify: z.boolean().default(true),
-  preset: z.string().max(64).default("custom").refine(validPreset, "Unknown preset."),
-  websockets: z.boolean().default(false),
-  http2: z.boolean().default(true),
-  ssl: z.boolean().default(true),
-  requireLogin: z.boolean().default(false),
-  require2fa: z.boolean().default(false),
-  countryLock: z.boolean().default(false),
-  serverGroup: z.string().max(64).default("default"),
-  serverIp: z.string().max(64).default("").refine((s) => s === "" || isHost(s), "Invalid server IP."),
-  enabled: z.boolean().default(true),
+  upstreamTlsVerify: z.boolean(),
+  preset: z.string().max(64).refine(validPreset, "Unknown preset."),
+  websockets: z.boolean(),
+  http2: z.boolean(),
+  ssl: z.boolean(),
+  requireLogin: z.boolean(),
+  require2fa: z.boolean(),
+  countryLock: z.boolean(),
+  serverGroup: z.string().max(64),
+  serverIp: z.string().max(64).refine((s) => s === "" || isHost(s), "Invalid server IP."),
+  enabled: z.boolean(),
   // Which certificate to serve (empty = per-domain). Used as a cert-dir path
   // segment, so constrain to a safe charset and forbid traversal.
-  certDomain: z.string().max(253).default("").refine(validCertDomain, "Invalid certificate selection."),
-  maintenanceMode: z.boolean().default(false),
-  securityHeaders: z.boolean().default(true),
-  hsts: z.boolean().default(false),
-  rateLimit: z.boolean().default(false),
-  rateLimitRps: z.number().int().min(1).max(10000).default(10),
-  rateLimitBurst: z.number().int().min(0).max(100000).default(20),
-  blockExploits: z.boolean().default(true), // secure-by-default for new services
+  certDomain: z.string().max(253).refine(validCertDomain, "Invalid certificate selection."),
+  maintenanceMode: z.boolean(),
+  securityHeaders: z.boolean(),
+  hsts: z.boolean(),
+  rateLimit: z.boolean(),
+  rateLimitRps: z.number().int().min(1).max(10000),
+  rateLimitBurst: z.number().int().min(0).max(100000),
+  blockExploits: z.boolean(),
   ipAllow: ipListField,
   ipDeny: ipListField,
   customHeaders: customHeadersField,
   customNginx: customNginxField,
   upstreams: upstreamsField,
-  lbMethod: z.enum(["round_robin", "least_conn", "ip_hash"]).default("round_robin"),
-  protocol: z.enum(["http", "tcp", "udp", "grpc", "sni"]).default("http"),
-  listenPort: z.number().int().min(0).max(65535).default(0),
+  lbMethod: z.enum(["round_robin", "least_conn", "ip_hash"]),
+  protocol: z.enum(["http", "tcp", "udp", "grpc", "sni"]),
+  listenPort: z.number().int().min(0).max(65535),
   pathRules: pathRulesField,
-  mtls: z.boolean().default(false),
-  rateLimitKbps: z.number().int().min(0).max(1_000_000).default(0),
-  maxConns: z.number().int().min(0).max(100_000).default(0),
-  healthCheckType: z.enum(["tcp", "http"]).default("tcp"),
+  mtls: z.boolean(),
+  rateLimitKbps: z.number().int().min(0).max(1_000_000),
+  maxConns: z.number().int().min(0).max(100_000),
+  healthCheckType: z.enum(["tcp", "http"]),
   // Only used for the server's own uptime probe (not emitted into nginx config).
-  healthCheckPath: z.string().max(512).default("/").refine((s) => s === "" || /^\/[A-Za-z0-9/_.~%?=&:@!$'()*+,;-]*$/.test(s), "Health-check path must start with / and be a valid URL path."),
-  healthCheckStatus: z.number().int().min(0).max(599).default(0),
+  healthCheckPath: z.string().max(512).refine((s) => s === "" || /^\/[A-Za-z0-9/_.~%?=&:@!$'()*+,;-]*$/.test(s), "Health-check path must start with / and be a valid URL path."),
+  healthCheckStatus: z.number().int().min(0).max(599),
+};
+
+/** Partial update validator without schema defaults (Zod v4 keeps `.default()`
+ *  active inside `.partial()`, which would overwrite omitted keys on PUT/PATCH). */
+export const hostPatchInput = z.object(hostFields).partial();
+
+export const hostInput = z.object({
+  name: hostFields.name,
+  iconUrl: hostFields.iconUrl.default(""),
+  domain: hostFields.domain,
+  forwardScheme: hostFields.forwardScheme.default("http"),
+  forwardHost: hostFields.forwardHost,
+  forwardPort: hostFields.forwardPort,
+  upstreamTlsVerify: hostFields.upstreamTlsVerify.default(true),
+  preset: hostFields.preset.default("custom"),
+  websockets: hostFields.websockets.default(false),
+  http2: hostFields.http2.default(true),
+  ssl: hostFields.ssl.default(true),
+  requireLogin: hostFields.requireLogin.default(false),
+  require2fa: hostFields.require2fa.default(false),
+  countryLock: hostFields.countryLock.default(false),
+  serverGroup: hostFields.serverGroup.default("default"),
+  serverIp: hostFields.serverIp.default(""),
+  enabled: hostFields.enabled.default(true),
+  certDomain: hostFields.certDomain.default(""),
+  maintenanceMode: hostFields.maintenanceMode.default(false),
+  securityHeaders: hostFields.securityHeaders.default(true),
+  hsts: hostFields.hsts.default(false),
+  rateLimit: hostFields.rateLimit.default(false),
+  rateLimitRps: hostFields.rateLimitRps.default(10),
+  rateLimitBurst: hostFields.rateLimitBurst.default(20),
+  blockExploits: hostFields.blockExploits.default(true), // secure-by-default for new services
+  ipAllow: hostFields.ipAllow.default(""),
+  ipDeny: hostFields.ipDeny.default(""),
+  customHeaders: hostFields.customHeaders.default(""),
+  customNginx: hostFields.customNginx.default(""),
+  upstreams: hostFields.upstreams.default(""),
+  lbMethod: hostFields.lbMethod.default("round_robin"),
+  protocol: hostFields.protocol.default("http"),
+  listenPort: hostFields.listenPort.default(0),
+  pathRules: hostFields.pathRules.default(""),
+  mtls: hostFields.mtls.default(false),
+  rateLimitKbps: hostFields.rateLimitKbps.default(0),
+  maxConns: hostFields.maxConns.default(0),
+  healthCheckType: hostFields.healthCheckType.default("tcp"),
+  healthCheckPath: hostFields.healthCheckPath.default("/"),
+  healthCheckStatus: hostFields.healthCheckStatus.default(0),
 });
 
 export type HostInput = z.infer<typeof hostInput>;

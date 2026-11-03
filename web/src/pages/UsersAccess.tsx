@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, type AuthUser, type Session } from "../api.ts";
+import { api, type AuthUser, type Session, type WebauthnCredentialInfo } from "../api.ts";
+import { browserSupportsWebAuthn, startWebauthnRegistration } from "../webauthn.ts";
 import { Icon } from "../icons.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Field } from "../components/Field.tsx";
@@ -22,13 +23,25 @@ export function UsersAccess({
 }) {
   // Active tab lives in the URL (#/useraccess/<tab>) so refresh keeps it.
   const tab: Tab = (["users", "sessions"] as Tab[]).includes(tabProp as Tab) ? (tabProp as Tab) : "users";
-  // loading→ready→error machines so a dropped fetch is distinguishable from a
+  // loading->ready->error machines so a dropped fetch is distinguishable from a
   // genuinely empty list (don't flash placeholder rows / zero-states during load).
   const usersState = useAsyncData(() => api.users(), []);
   const sessionsState = useAsyncData(() => api.sessions(), []);
+  const keysState = useAsyncData(
+    () => (api.webauthnCredentials ? api.webauthnCredentials() : Promise.resolve([])),
+    [],
+  );
   const users = usersState.data ?? [];
   const sessions = sessionsState.data ?? [];
-  const load = () => { usersState.reload(); sessionsState.reload(); };
+  const keys = keysState.data ?? [];
+  const load = () => {
+    usersState.reload();
+    sessionsState.reload();
+    keysState.reload();
+  };
+
+  const canWebauthn = browserSupportsWebAuthn();
+  const hasTotp = currentUser.totpEnabled ?? currentUser.twofaEnabled;
 
   // admin: change a user's role in place (server refuses demoting the last admin).
   const changeRole = async (u: AuthUser, role: AuthUser["role"]) => {
@@ -51,8 +64,21 @@ export function UsersAccess({
   const [pw, setPw] = useState("");
   const [code, setCode] = useState("");
   const [backup, setBackup] = useState<string[] | null>(null);
+  const [backupHeading, setBackupHeading] = useState("");
   const [err, setErr] = useState("");
   const [replacingSelf, setReplacingSelf] = useState(false);
+
+  // passkeys & security keys (self-service)
+  const [addKeyMode, setAddKeyMode] = useState<"platform" | "cross-platform" | null>(null);
+  const [keyName, setKeyName] = useState("");
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyErr, setKeyErr] = useState("");
+  const [keyDone, setKeyDone] = useState("");
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [removeKeyTarget, setRemoveKeyTarget] = useState<WebauthnCredentialInfo | null>(null);
+  const [removeKeyBusy, setRemoveKeyBusy] = useState(false);
 
   // change-password (self-service)
   const [pwOpen, setPwOpen] = useState(false);
@@ -90,6 +116,13 @@ export function UsersAccess({
   const [auErr, setAuErr] = useState("");
   const [auBusy, setAuBusy] = useState(false);
 
+  const clearBanners = () => {
+    setPwOk(false);
+    setRpDone("");
+    setReset2faDone("");
+    setKeyDone("");
+  };
+
   const openAdd = () => { setAddOpen(true); setAuName(""); setAuEmail(""); setAuPass(""); setAuRole("readonly"); setAuScope(""); setAuErr(""); };
   const submitAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,7 +151,7 @@ export function UsersAccess({
   // second step: confirm the (destructive) reset before it lands.
   const [rpConfirmOpen, setRpConfirmOpen] = useState(false);
 
-  const openReset = (u: AuthUser) => { setResetUser(u); setRpNew(""); setRpConfirm(""); setRpErr(""); setRpDone(""); setRpConfirmOpen(false); };
+  const openReset = (u: AuthUser) => { clearBanners(); setResetUser(u); setRpNew(""); setRpConfirm(""); setRpErr(""); setRpConfirmOpen(false); };
   const submitReset = (e: React.FormEvent) => {
     e.preventDefault();
     setRpErr("");
@@ -132,6 +165,7 @@ export function UsersAccess({
     setRpBusy(true);
     try {
       await api.adminSetUserPassword(resetUser.id, rpNew);
+      clearBanners();
       setRpDone(`Password reset for ${resetUser.username}. They'll be asked to change it on next sign-in.`);
       setResetUser(null);
       setRpConfirmOpen(false);
@@ -145,7 +179,8 @@ export function UsersAccess({
   };
 
   const openReset2fa = (u: AuthUser) => {
-    setReset2faUser(u); setReset2faPw(""); setReset2faErr(""); setReset2faDone("");
+    clearBanners();
+    setReset2faUser(u); setReset2faPw(""); setReset2faErr("");
   };
   const confirmReset2fa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,6 +189,7 @@ export function UsersAccess({
     setReset2faBusy(true); setReset2faErr("");
     try {
       await api.resetUserTwofa(reset2faUser.id, reset2faPw);
+      clearBanners();
       setReset2faDone(`Two-factor authentication reset for ${reset2faUser.username}. Their active sessions were revoked.`);
       setReset2faUser(null); setReset2faPw("");
       load();
@@ -165,10 +201,10 @@ export function UsersAccess({
   };
 
   const resetPw = () => { setPwCur(""); setPwNext(""); setPwConfirm(""); setPwErr(""); };
-  const openPw = () => { resetPw(); setPwOk(false); setPwOpen(true); };
+  const openPw = () => { resetPw(); clearBanners(); setPwOpen(true); };
   const submitPw = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPwErr(""); setPwOk(false);
+    setPwErr(""); clearBanners();
     if (pwNext.length < 8) return setPwErr("Use at least 8 characters.");
     if (pwNext !== pwConfirm) return setPwErr("The two new passwords don't match.");
     setPwBusy(true);
@@ -195,7 +231,8 @@ export function UsersAccess({
     }
   };
   const openEnroll = () => {
-    setReplacingSelf(currentUser.twofaEnabled);
+    clearBanners();
+    setReplacingSelf(hasTotp);
     setBackup(null); setEnroll(null); setCode(""); setPw(""); setErr("");
     setPwPrompt(true);
   };
@@ -203,6 +240,8 @@ export function UsersAccess({
     setErr("");
     try {
       const r = await api.twofaVerify(code);
+      clearBanners();
+      setBackupHeading(replacingSelf ? "2FA replaced ✓ - save your backup codes" : "2FA enabled ✓ - save your backup codes");
       setBackup(r.backupCodes);
       setEnroll(null);
       setCode("");
@@ -213,8 +252,69 @@ export function UsersAccess({
     }
   };
 
+  const openAddKey = (mode: "platform" | "cross-platform") => {
+    clearBanners();
+    setBackup(null);
+    setKeyErr("");
+    setKeyName(mode === "platform" ? "Passkey" : "Security key");
+    setAddKeyMode(mode);
+  };
+
+  const submitAddKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addKeyMode) return;
+    const trimmed = keyName.trim();
+    if (!trimmed) {
+      setKeyErr("Enter a nickname for this key.");
+      return;
+    }
+    setKeyBusy(true);
+    setKeyErr("");
+    try {
+      const opts = await api.webauthnRegisterOptions({ attachment: addKeyMode });
+      const credential = await startWebauthnRegistration(opts.publicKey);
+      const res = await api.webauthnRegisterVerify({
+        challengeId: opts.challengeId,
+        name: trimmed,
+        credential,
+      });
+      setAddKeyMode(null);
+      setKeyName("");
+      clearBanners();
+      if (res.backupCodes && res.backupCodes.length > 0) {
+        setBackupHeading(`Registered "${res.credential.name}" ✓ - save your backup codes`);
+        setBackup(res.backupCodes);
+      } else {
+        setKeyDone(`Registered "${res.credential.name}".`);
+      }
+      await refreshMe();
+      load();
+    } catch (e2) {
+      setKeyErr(e2 instanceof Error ? e2.message : "Couldn't register the key.");
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const submitRenameKey = async (id: string) => {
+    const trimmed = renameVal.trim();
+    if (!trimmed) return;
+    setRenameBusy(true);
+    setKeyErr("");
+    try {
+      await api.renameWebauthnCredential(id, trimmed);
+      setRenameId(null);
+      setRenameVal("");
+      keysState.reload();
+    } catch (e2) {
+      setKeyErr(e2 instanceof Error ? e2.message : "Couldn't rename the key.");
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
   // The current user is always shown (even if the fetched list hasn't caught up),
-  // but only once the list has actually loaded — so we never flash false rows.
+  // but only once the list has actually loaded - so we never flash false rows.
   const displayUsers = users.some((u) => u.id === currentUser.id) ? users : [currentUser, ...users];
   const adminCount = displayUsers.filter((u) => u.role === "admin").length;
 
@@ -241,17 +341,25 @@ export function UsersAccess({
               <div className="test-result ok" role="status" style={{ marginBottom: 18 }}><Icon.check /><div>Your password was changed.</div></div>
             )}
 
-            <div className="nudge animate-rise" style={{ marginBottom: 18 }}>
+            <div className="nudge animate-rise" style={{ marginBottom: 14 }}>
               <Icon.lock />
               <div style={{ flex: 1 }}>
-                <div className="nt">{currentUser.twofaEnabled ? "Two-factor authentication is on" : "Protect your account with 2FA"}</div>
-                <div className="nd">{currentUser.twofaEnabled
-                  ? "Replace your authenticator safely. The current one remains valid until the replacement code is verified."
-                  : "Add a one-time code on top of your password. Strongly recommended for admins."}</div>
+                <div className="nt">
+                  {hasTotp
+                    ? "Two-factor authentication is on"
+                    : currentUser.twofaEnabled
+                      ? "Passkey / security key 2FA is on (authenticator app optional)"
+                      : "Protect your account with 2FA"}
+                </div>
+                <div className="nd">
+                  {hasTotp
+                    ? "Replace your authenticator safely. The current one remains valid until the replacement code is verified."
+                    : "Add a 6-digit authenticator app alongside your password or security keys (also handy for plain-HTTP LAN recovery)."}
+                </div>
               </div>
               {!enroll && !pwPrompt && (
                 <button className="btn btn-primary btn-sm" style={{ alignSelf: "center" }} onClick={openEnroll}>
-                  {currentUser.twofaEnabled ? "Replace 2FA" : "Enable 2FA"}
+                  {hasTotp ? "Replace 2FA" : currentUser.twofaEnabled ? "Add authenticator" : "Enable 2FA"}
                 </button>
               )}
               {!enroll && pwPrompt && (
@@ -297,10 +405,180 @@ export function UsersAccess({
               </div>
             )}
 
+            <div className="card card-pad" style={{ marginBottom: 18 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontWeight: 650, display: "flex", alignItems: "center", gap: 8 }}>
+                    <Icon.key /> Passkeys &amp; security keys
+                  </div>
+                  <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>
+                    Sign in with Touch ID, Face ID, Windows Hello, or a FIDO2 hardware key (YubiKey, Titan) - bound to this portal's domain.
+                  </div>
+                </div>
+                {addKeyMode === null && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!canWebauthn}
+                      onClick={() => openAddKey("platform")}
+                    >
+                      <Icon.plus /> Add passkey
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!canWebauthn}
+                      onClick={() => openAddKey("cross-platform")}
+                    >
+                      <Icon.key /> Add security key
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!canWebauthn && (
+                <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>
+                  Open NginUX over HTTPS (or localhost) in a modern browser to register passkeys or security keys.
+                </div>
+              )}
+
+              {addKeyMode !== null && (
+                <form
+                  onSubmit={submitAddKey}
+                  style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", marginTop: 14 }}
+                >
+                  <Field label={addKeyMode === "platform" ? "Passkey nickname" : "Security key nickname"}>
+                    <input
+                      className="input"
+                      style={{ minWidth: 220 }}
+                      maxLength={64}
+                      value={keyName}
+                      onChange={(e) => setKeyName(e.target.value)}
+                      placeholder={addKeyMode === "platform" ? "MacBook Touch ID" : "YubiKey 5C"}
+                      autoFocus
+                    />
+                  </Field>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={keyBusy}>
+                    {keyBusy ? <span className="spinner" /> : <Icon.key />}
+                    {addKeyMode === "platform" ? "Register passkey" : "Touch security key"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={keyBusy}
+                    onClick={() => { setAddKeyMode(null); setKeyErr(""); }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+
+              {keyErr && (
+                <div className="test-result bad" role="alert" style={{ marginTop: 12, marginBottom: 0 }}>
+                  <Icon.x /><div>{keyErr}</div>
+                </div>
+              )}
+
+              {keys.length > 0 && (
+                <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+                  {keys.map((k) => (
+                    <div
+                      key={k.id}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: 12,
+                        flexWrap: "wrap",
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        border: "1px solid var(--border)",
+                        background: "var(--bg-elev, transparent)",
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        {renameId === k.id ? (
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                            <input
+                              className="input"
+                              style={{ maxWidth: 220, padding: "4px 8px" }}
+                              maxLength={64}
+                              aria-label="New key nickname"
+                              value={renameVal}
+                              onChange={(e) => setRenameVal(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") void submitRenameKey(k.id); }}
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={renameBusy}
+                              onClick={() => void submitRenameKey(k.id)}
+                            >
+                              Save name
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={renameBusy}
+                              onClick={() => { setRenameId(null); setRenameVal(""); }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <span style={{ fontWeight: 600 }}>{k.name}</span>
+                            <span className={`pill ${k.userVerified ? "b" : "n"}`}>
+                              {k.userVerified ? "Passkey" : "Security key"}
+                            </span>
+                            {k.backedUp && <span className="pill n">Synced</span>}
+                            <span className="mono muted" style={{ fontSize: 11 }}>{k.rpId}</span>
+                          </div>
+                        )}
+                        <div className="muted" style={{ fontSize: 11.5, marginTop: 3 }}>
+                          Added {fmt(k.createdAt)} · {k.lastUsedAt ? `Last used ${fmt(k.lastUsedAt)}` : "Never used"}
+                        </div>
+                      </div>
+                      {renameId !== k.id && (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Rename ${k.name}`}
+                            onClick={() => { setRenameId(k.id); setRenameVal(k.name); setKeyErr(""); }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`Remove ${k.name}`}
+                            onClick={() => { setRemoveKeyTarget(k); setKeyErr(""); }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {keyDone && (
+              <div className="test-result ok" role="status" style={{ marginBottom: 18 }}>
+                <Icon.check /><div>{keyDone}</div>
+              </div>
+            )}
+
             {backup && (
               <div className="card card-pad" role="status" style={{ marginBottom: 18 }}>
-                <div style={{ fontWeight: 650, marginBottom: 6, color: "var(--green)" }}>{replacingSelf ? "2FA replaced" : "2FA enabled"} ✓ - save your backup codes</div>
-                <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>Each code works once if you lose your authenticator.</p>
+                <div style={{ fontWeight: 650, marginBottom: 6, color: "var(--green)" }}>
+                  {backupHeading || `${replacingSelf ? "2FA replaced" : "2FA enabled"} ✓ - save your backup codes`}
+                </div>
+                <p className="muted" style={{ fontSize: 13, marginBottom: 10 }}>Each code works once if you lose your authenticator or security key.</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {backup.map((c) => (
                     <span key={c} className="pill n mono">{c}</span>
@@ -379,6 +657,11 @@ export function UsersAccess({
                     </div>
                     <div style={{ textAlign: "center", display: "flex", justifyContent: "center", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                       <span className={`pill ${u.twofaEnabled ? "g" : "r"}`}>{u.twofaEnabled ? "On" : "Not set up"}</span>
+                      {(u.passkeyCount ?? 0) > 0 && (
+                        <span className="pill n" title="Registered passkeys or security keys">
+                          {u.passkeyCount} key{u.passkeyCount === 1 ? "" : "s"}
+                        </span>
+                      )}
                       {currentUser.role === "admin" && u.id !== currentUser.id && u.twofaEnabled && (
                         <button className="btn btn-ghost btn-sm" aria-label={`Reset 2FA for ${u.username}`} onClick={() => openReset2fa(u)}>Reset</button>
                       )}
@@ -425,11 +708,11 @@ export function UsersAccess({
 
         {tab === "sessions" && (
           <div className="card atable">
-            <div className="ahead" style={{ gridTemplateColumns: "1.2fr 2fr 1.1fr 1fr auto" }}>
+            <div className="ahead" style={{ gridTemplateColumns: "1.2fr 2fr 1.1fr 1.2fr auto" }}>
               <div>User</div>
               <div>Device</div>
               <div>Source IP</div>
-              <div>Signed in</div>
+              <div>Last active</div>
               <div />
             </div>
             {sessionsState.status === "loading" && (
@@ -451,14 +734,22 @@ export function UsersAccess({
               </div>
             )}
             {sessionsState.status === "ready" && sessions.map((s) => (
-              <div key={s.sid} className="arow" style={{ gridTemplateColumns: "1.2fr 2fr 1.1fr 1fr auto" }}>
+              <div key={s.sid} className="arow" style={{ gridTemplateColumns: "1.2fr 2fr 1.1fr 1.2fr auto" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{s.username}</span>
                   {s.current && <span className="pill g" style={{ flexShrink: 0 }}>This device</span>}
                 </div>
-                <div className="muted">{s.device}</div>
+                <div className="muted">
+                  {s.device}
+                  {s.remember === false && <span className="pill n" style={{ marginLeft: 6 }}>24h</span>}
+                </div>
                 <div className="mono">{s.ip || "-"}</div>
-                <div className="muted">{fmt(s.lastActive)}</div>
+                <div className="muted">
+                  <div>{fmt(s.lastActive)}</div>
+                  {s.expiresAt && (
+                    <div style={{ fontSize: 11 }}>Expires {fmt(s.expiresAt)}</div>
+                  )}
+                </div>
                 <div style={{ justifySelf: "end" }}>
                   {currentUser.role === "admin" && (
                     <button className="btn btn-ghost btn-sm" onClick={() => setRevokeS(s)}>Revoke</button>
@@ -469,6 +760,34 @@ export function UsersAccess({
           </div>
         )}
       </div>
+
+      {removeKeyTarget && (
+        <ConfirmDialog
+          danger
+          title={`Remove "${removeKeyTarget.name}"?`}
+          message={<>You won't be able to sign in or approve 2FA prompts with <b>{removeKeyTarget.name}</b> anymore.</>}
+          confirmLabel="Remove key"
+          busy={removeKeyBusy}
+          onConfirm={async () => {
+            setRemoveKeyBusy(true);
+            setKeyErr("");
+            try {
+              await api.deleteWebauthnCredential(removeKeyTarget.id);
+              setRemoveKeyTarget(null);
+              clearBanners();
+              setKeyDone(`Removed "${removeKeyTarget.name}".`);
+              await refreshMe();
+              load();
+            } catch (e2) {
+              setRemoveKeyTarget(null);
+              setKeyErr(e2 instanceof Error ? e2.message : "Couldn't remove that key.");
+            } finally {
+              setRemoveKeyBusy(false);
+            }
+          }}
+          onCancel={() => setRemoveKeyTarget(null)}
+        />
+      )}
 
       {delUser && (
         <ConfirmDialog
@@ -531,9 +850,9 @@ export function UsersAccess({
       {reset2faUser && (
         <div className="modal-backdrop" onClick={() => !reset2faBusy && setReset2faUser(null)}>
           <div className="card card-pad modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontWeight: 650, marginBottom: 4 }}>Reset 2FA — {reset2faUser.username}</div>
+            <div style={{ fontWeight: 650, marginBottom: 4 }}>Reset 2FA - {reset2faUser.username}</div>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>
-              This removes their authenticator and backup codes and signs out every active session. If manager 2FA is required, they'll enroll a new authenticator after their next login.
+              This removes their authenticator, passkeys, security keys, and backup codes, and signs out every active session. If manager 2FA is required, they'll enroll a new factor after their next login.
             </p>
             <form onSubmit={confirmReset2fa}>
               <Field label="Confirm your admin password">

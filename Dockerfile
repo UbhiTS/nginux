@@ -1,5 +1,5 @@
 # ---------- build stage: compile the React SPA ----------
-FROM node:24.19.0-alpine3.24@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS build
+FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS build
 WORKDIR /app
 
 # install workspace deps reproducibly (cached on lockfile/manifests)
@@ -13,7 +13,7 @@ COPY . .
 RUN npm run build --workspace web
 
 # ---------- deps stage: production-only node_modules ----------
-FROM node:24.19.0-alpine3.24@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS deps
+FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/
@@ -21,7 +21,7 @@ COPY web/package.json ./web/
 RUN npm ci --omit=dev
 
 # ---------- runtime stage: nginx (data plane) + node (control plane) ----------
-FROM node:24.19.0-alpine3.24@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS runtime
+FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS runtime
 WORKDIR /app
 
 # nginx is the data plane; openssl bootstraps the self-signed cert; tini is a

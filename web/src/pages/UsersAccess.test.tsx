@@ -21,6 +21,11 @@ vi.mock("../api.ts", async (importOriginal) => {
       changePassword: vi.fn(),
       twofaSetup: vi.fn(),
       twofaVerify: vi.fn(),
+      webauthnCredentials: vi.fn(),
+      webauthnRegisterOptions: vi.fn(),
+      webauthnRegisterVerify: vi.fn(),
+      renameWebauthnCredential: vi.fn(),
+      deleteWebauthnCredential: vi.fn(),
     },
   };
 });
@@ -76,6 +81,9 @@ beforeEach(() => {
   vi.mocked(api.changePassword).mockResolvedValue({ ok: true } as never);
   vi.mocked(api.twofaSetup).mockResolvedValue({ secret: "ABCD", otpauth: "otpauth://x" } as never);
   vi.mocked(api.twofaVerify).mockResolvedValue({ ok: true, backupCodes: ["code-1", "code-2"] } as never);
+  vi.mocked(api.webauthnCredentials).mockResolvedValue([]);
+  vi.mocked(api.renameWebauthnCredential).mockResolvedValue({ ok: true } as never);
+  vi.mocked(api.deleteWebauthnCredential).mockResolvedValue({ ok: true } as never);
 });
 
 describe("UsersAccess — list state", () => {
@@ -290,5 +298,39 @@ describe("UsersAccess — destructive actions", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Reset password" }));
     expect(api.adminSetUserPassword).toHaveBeenCalledWith("u2", "temp-pass-123");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/password reset for bob/i));
+  });
+
+  it("lists, renames, and removes registered passkeys & security keys", async () => {
+    vi.mocked(api.webauthnCredentials).mockResolvedValue([
+      {
+        id: "k1",
+        name: "YubiKey 5C",
+        coseAlg: -7,
+        rpId: "nginux.example.com",
+        transports: ["usb"],
+        backedUp: false,
+        userVerified: false,
+        signCount: 3,
+        createdAt: "2026-10-01T10:00:00Z",
+        lastUsedAt: "2026-10-02T12:00:00Z",
+      },
+    ]);
+    renderPage();
+    expect(await screen.findByText("YubiKey 5C")).toBeInTheDocument();
+    expect(screen.getByText("Security key")).toBeInTheDocument();
+
+    // Rename key inline
+    await userEvent.click(screen.getByRole("button", { name: "Rename YubiKey 5C" }));
+    const input = screen.getByLabelText("New key nickname");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Backup YubiKey");
+    await userEvent.click(screen.getByRole("button", { name: "Save name" }));
+    expect(api.renameWebauthnCredential).toHaveBeenCalledWith("k1", "Backup YubiKey");
+
+    // Remove key via confirm dialog
+    await userEvent.click(screen.getByRole("button", { name: "Remove YubiKey 5C" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
+    expect(api.deleteWebauthnCredential).toHaveBeenCalledWith("k1");
   });
 });

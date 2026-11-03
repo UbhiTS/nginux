@@ -11,14 +11,14 @@ import { setupTestEnv } from "./helpers.ts";
 
 setupTestEnv();
 const {
-  hostInput, isControlPlaneDomain, isControlPlanePortalDomain,
+  hostInput, hostPatchInput, isControlPlaneDomain, isControlPlanePortalDomain,
   normalizeProtocolFields, protocolCapabilityError, streamSharesSessionCookie,
 } = await import("../src/hostschema.ts");
 const { sanitizeHostPatch } = await import("../src/tools.ts");
 const { saveSettings } = await import("../src/db.ts");
 
 // REST accepts iff zod parse succeeds; agent accepts iff sanitizeHostPatch doesn't throw.
-const restAccepts = (patch: Record<string, unknown>) => hostInput.partial().safeParse(patch).success;
+const restAccepts = (patch: Record<string, unknown>) => hostPatchInput.safeParse(patch).success;
 const agentAccepts = (patch: Record<string, unknown>) => {
   try { sanitizeHostPatch(patch); return true; } catch { return false; }
 };
