@@ -1,3 +1,19 @@
+# NginUX v0.1.27
+
+Visual polish for the Passkeys & Security Keys card, plus Container Execution Posture visibility (Elevated vs Isolated mode) in Security Center and Settings.
+
+## Fixes & UI Polish
+
+- **Passkeys & Security Keys Card Icon Layout**: Fixed a layout bug on `#/useraccess` where an unconstrained `<Icon.key />` SVG in the card header expanded across the flex container. The icon is now properly scoped within `.ch-t` to match the standard 16px title icon size across all NginUX cards.
+- **Defensive Icon Sizing**: Added explicit sizing attributes (`size?: number`) and CSS bounding guards to ensure stroke and brand SVGs never expand outside their intended layout boundaries even when rendered without a contextual sizing class.
+
+## Security Posture & Visibility
+
+- **Container Privilege & Elevated Mode Visibility**:
+  - **Security Center (Overview)**: Surfaces a clear container execution posture indicator (`dockerSocket`) distinguishing **Elevated mode** (Docker socket mounted at `/var/run/docker.sock`, higher risk) from **Isolated mode** (no socket mounted, standard container boundary) and **Restricted mode** (socket mounted but inaccessible).
+  - **Host Docker Daemon Trade-off**: Clarifies that while mounting `/var/run/docker.sock` enables 1-click in-app self-updates and container lifecycle management, it grants the container host-level Docker daemon access. Admins seeking maximum isolation can run in strict mode without the socket mount.
+  - **Settings (About & Updates)**: Added a **Container privilege** status row in the About card and enhanced the Updates readiness checklist with host execution privilege context.
+
 # NginUX v0.1.26
 
 One-click updates that work out of the box: a prominent update badge, token-free release signature verification, automatic Docker socket access for the non-root user, and much faster release detection.

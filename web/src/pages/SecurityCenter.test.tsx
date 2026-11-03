@@ -113,6 +113,27 @@ describe("SecurityCenter — security score ring", () => {
     await userEvent.click(link);
     expect(setTab).toHaveBeenCalledWith("exposure");
   });
+
+  it("surfaces Elevated mode (higher risk) warning when the Docker socket is mounted", async () => {
+    vi.mocked(api.securityOverview).mockResolvedValue(makeOverview({ dockerSocket: "ok" }));
+    renderSC("overview");
+    expect(await screen.findByText(/Container privilege: Elevated mode/)).toBeInTheDocument();
+    expect(screen.getByText("higher risk")).toBeInTheDocument();
+  });
+
+  it("surfaces Isolated container privilege when no Docker socket is mounted", async () => {
+    vi.mocked(api.securityOverview).mockResolvedValue(makeOverview({ dockerSocket: "missing" }));
+    renderSC("overview");
+    expect(await screen.findByText(/Container privilege: Isolated/)).toBeInTheDocument();
+    expect(screen.getByText("standard isolation")).toBeInTheDocument();
+  });
+
+  it("surfaces Restricted socket warning when socket is denied", async () => {
+    vi.mocked(api.securityOverview).mockResolvedValue(makeOverview({ dockerSocket: "denied" }));
+    renderSC("overview");
+    expect(await screen.findByText(/Container privilege: Restricted/)).toBeInTheDocument();
+    expect(screen.getByText("socket inaccessible")).toBeInTheDocument();
+  });
 });
 
 describe("SecurityCenter — exposure list", () => {

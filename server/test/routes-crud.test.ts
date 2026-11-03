@@ -347,6 +347,15 @@ test("POST /api/update/apply is admin-only", async () => {
   assert.equal(editor.statusCode, 403, "an editor may not trigger a self-update");
 });
 
+test("GET /api/security/overview reports posture and dockerSocket status", async () => {
+  const admin = await app.inject({ method: "GET", url: "/api/security/overview", headers: { cookie: cookieFor(makeUser("admin")) } });
+  assert.equal(admin.statusCode, 200);
+  const body = admin.json() as { score: number; rating: string; dockerSocket?: string };
+  assert.equal(typeof body.score, "number");
+  assert.equal(typeof body.rating, "string");
+  assert.ok(["missing", "denied", "error", "ok"].includes(body.dockerSocket ?? ""), "reports valid dockerSocket state");
+});
+
 // ---------------------------------------------------------------------------
 // (13) Enforce-2FA policy (feature 4.9): when require2faForManagers is on, an
 // admin/editor without 2FA is confined to the enrollment flow; read-only/scoped

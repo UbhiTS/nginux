@@ -640,6 +640,8 @@ export interface SecurityOverview {
   unprotected: number;
   failedLogins24h: number;
   activeSessions: number;
+  /** Docker socket: not mounted, mounted but unreadable, error, or usable (elevated mode). */
+  dockerSocket?: "missing" | "denied" | "error" | "ok";
 }
 
 export interface BlockedAttempts {

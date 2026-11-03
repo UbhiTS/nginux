@@ -295,6 +295,47 @@ export function SecurityCenter({ tab: tabProp, setTab }: { tab?: string; setTab:
                   </div>
                 </div>
 
+                {overview.dockerSocket === "ok" ? (
+                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--yellow)" }}>
+                    <Icon.alert style={{ color: "var(--yellow)" }} />
+                    <div style={{ flex: 1 }}>
+                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>Container privilege: Elevated mode</span>
+                        <span className="pill y" style={{ fontSize: 11 }}>higher risk</span>
+                      </div>
+                      <div className="nd">
+                        NginUX is running with the host Docker socket mounted (<code>/var/run/docker.sock</code>). This enables 1-click in-app updates and container management, but grants host-level Docker access. To run in strict isolated mode, unmount the Docker socket from your docker compose or run command.
+                      </div>
+                    </div>
+                  </div>
+                ) : overview.dockerSocket === "missing" ? (
+                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--border)" }}>
+                    <Icon.shield style={{ color: "var(--green)" }} />
+                    <div style={{ flex: 1 }}>
+                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>Container privilege: Isolated</span>
+                        <span className="pill g" style={{ fontSize: 11 }}>standard isolation</span>
+                      </div>
+                      <div className="nd">
+                        Host Docker socket is not mounted. The container runs with strict container boundary isolation (lower risk). Releases can be updated manually via <code>docker pull</code>.
+                      </div>
+                    </div>
+                  </div>
+                ) : overview.dockerSocket === "denied" ? (
+                  <div className="nudge animate-rise" style={{ marginBottom: 18, borderColor: "var(--yellow)" }}>
+                    <Icon.alert style={{ color: "var(--yellow)" }} />
+                    <div style={{ flex: 1 }}>
+                      <div className="nt" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <span>Container privilege: Restricted</span>
+                        <span className="pill y" style={{ fontSize: 11 }}>socket inaccessible</span>
+                      </div>
+                      <div className="nd">
+                        <code>/var/run/docker.sock</code> is mounted, but the NginUX process UID does not have permission to open it.
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="card">
                   <div className="card-head"><span className="ch-t"><Icon.activity /> Recent security events</span></div>
                   <Loadable q={eventsQ} skeletonRows={5}>

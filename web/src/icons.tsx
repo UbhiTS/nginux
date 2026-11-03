@@ -1,15 +1,31 @@
 // Minimal stroke-icon set (mirrors the SVGs used in the mockup).
-type P = { className?: string };
+type P = { className?: string; size?: number; style?: React.CSSProperties };
 
-const S = ({ children, ...p }: P & { children: React.ReactNode }) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className={p.className}>
+const S = ({ children, size, ...p }: P & { children: React.ReactNode }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    width={size}
+    height={size}
+    className={p.className}
+    style={p.style}
+  >
     {children}
   </svg>
 );
 
 // Filled brand mark (fill, not stroke) - for logos like GitHub.
-const Brand = ({ children, ...p }: P & { children: React.ReactNode }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" className={p.className}>
+const Brand = ({ children, size, ...p }: P & { children: React.ReactNode }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    width={size}
+    height={size}
+    className={p.className}
+    style={p.style}
+  >
     {children}
   </svg>
 );

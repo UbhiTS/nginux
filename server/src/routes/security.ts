@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { type RouteCtx, clampLimit } from "./context.ts";
 import { listEvents, securityExposure, securityOverview, logEvent } from "../auth.ts";
+import { getSocketState } from "../update.ts";
 import { blockedAttempts } from "../metrics.ts";
 import { activeAllowedCountries } from "../geoip.ts";
 import { addBan, listBans, removeBan } from "../bans.ts";
@@ -17,7 +18,10 @@ export function registerSecurityRoutes(app: FastifyInstance, ctx: RouteCtx): voi
     const { type, limit } = req.query as { type?: string; limit?: string };
     return listEvents({ type, limit: clampLimit(limit) });
   });
-  app.get("/api/security/overview", async (req, reply) => requireRole(req, reply, "admin", "editor") ? securityOverview() : undefined);
+  app.get("/api/security/overview", async (req, reply) => {
+    if (!requireRole(req, reply, "admin", "editor")) return;
+    return { ...securityOverview(), dockerSocket: getSocketState() };
+  });
   app.get("/api/security/exposure", async (req, reply) => requireRole(req, reply, "admin", "editor") ? securityExposure() : undefined);
   // Geo-block analytics: recent denied requests (auth / geo / IP / exploit / rate)
   // by country + top offending IPs, plus the current country allow-list. Admin/editor

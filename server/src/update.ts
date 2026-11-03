@@ -82,6 +82,10 @@ const state: UpdateState = {
   simulated: false,
 };
 
+export function getSocketState(): SocketState {
+  return state.socket;
+}
+
 /** "1.2.10" vs "1.2.9" - numeric per-segment compare; returns >0 when a > b.
  *  Exported for regression tests (release-detection is the trigger for a self-update). */
 export function semverCompare(a: string, b: string): number {

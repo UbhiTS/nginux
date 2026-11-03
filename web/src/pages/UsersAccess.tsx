@@ -408,8 +408,8 @@ export function UsersAccess({
             <div className="card card-pad" style={{ marginBottom: 18 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
                 <div>
-                  <div style={{ fontWeight: 650, display: "flex", alignItems: "center", gap: 8 }}>
-                    <Icon.key /> Passkeys &amp; security keys
+                  <div style={{ fontWeight: 650 }}>
+                    <span className="ch-t"><Icon.key /> Passkeys &amp; security keys</span>
                   </div>
                   <div className="muted" style={{ fontSize: 12.5, marginTop: 3 }}>
                     Sign in with Touch ID, Face ID, Windows Hello, or a FIDO2 hardware key (YubiKey, Titan) - bound to this portal's domain.

@@ -9,6 +9,7 @@ import { Field } from "../components/Field.tsx";
 import { Switch } from "../components/Switch.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { UpdatesCard } from "../components/UpdatesCard.tsx";
+import { useUpdate } from "../update.tsx";
 
 /** 48 hex chars of CSPRNG output - used for the forward-auth shared secret. */
 function randomSecret(): string {
@@ -360,6 +361,7 @@ const AUTHOR_URL = "https://github.com/UbhiTS";
 
 function About() {
   const [version, setVersion] = useState("");
+  const { status } = useUpdate();
   useEffect(() => { api.health().then((h) => setVersion(h.version)).catch(() => {}); }, []);
   return (
     <>
@@ -373,6 +375,27 @@ function About() {
             </div>
             <div className="muted" style={{ fontSize: 13 }}>Secure ingress, simplified</div>
           </div>
+        </div>
+        <div className="kv">
+          <span className="k">Container privilege</span>
+          <span className="v">
+            {status?.socket === "ok" ? (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span className="pill y" style={{ fontSize: 11 }}>Elevated mode</span>
+                <span className="muted" style={{ fontSize: 12 }}>(-v /var/run/docker.sock)</span>
+              </span>
+            ) : status?.socket === "denied" ? (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span className="pill y" style={{ fontSize: 11 }}>Restricted</span>
+                <span className="muted" style={{ fontSize: 12 }}>(socket permission denied)</span>
+              </span>
+            ) : (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span className="pill g" style={{ fontSize: 11 }}>Isolated</span>
+                <span className="muted" style={{ fontSize: 12 }}>(no Docker socket)</span>
+              </span>
+            )}
+          </span>
         </div>
         <div className="kv">
           <span className="k">Built with ❤️ by</span>
