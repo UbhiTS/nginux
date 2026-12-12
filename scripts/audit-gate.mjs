@@ -74,8 +74,9 @@ function loadAllowlist() {
 
 /** Run `npm audit --json` and parse it, failing closed on anything that is not a report. */
 function runAudit() {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const res = spawnSync(npm, ["audit", "--json"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const res = process.platform === "win32"
+    ? spawnSync("npm.cmd audit --json", { cwd: ROOT, encoding: "utf8", shell: true, maxBuffer: 64 * 1024 * 1024 })
+    : spawnSync("npm", ["audit", "--json"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   if (res.error) die(`failed to run npm audit: ${res.error.message}`);
   let report;
   try {

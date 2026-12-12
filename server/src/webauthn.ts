@@ -1,4 +1,5 @@
-import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify, type JsonWebKey } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify, type webcrypto } from "node:crypto";
+type JsonWebKey = webcrypto.JsonWebKey;
 import { isIP } from "node:net";
 import type { FastifyRequest } from "fastify";
 import { getSettings } from "./db.ts";

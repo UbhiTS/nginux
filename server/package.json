@@ -1,6 +1,6 @@
 {
   "name": "@nginux/server",
-  "version": "0.1.28",
+  "version": "0.1.29",
   "private": true,
   "type": "module",
   "main": "src/index.ts",
@@ -14,22 +14,22 @@
     "test:integration": "node --test --experimental-sqlite --disable-warning=ExperimentalWarning \"test/integration/**/*.itest.ts\""
   },
   "dependencies": {
-    "@fastify/static": "^10.1.3",
-    "@sigstore/bundle": "^5.0.0",
-    "@sigstore/core": "^4.0.1",
+    "@fastify/static": "^11.0.0",
+    "@sigstore/bundle": "^5.0.1",
+    "@sigstore/core": "^4.0.2",
     "@sigstore/protobuf-specs": "^0.5.2",
-    "@sigstore/tuf": "^5.0.0",
-    "@sigstore/verify": "^4.1.2",
+    "@sigstore/tuf": "^5.0.2",
+    "@sigstore/verify": "^4.1.5",
     "acme-client": "^5.4.0",
-    "fastify": "^5.12.8",
-    "node-forge": "^1.4.2",
-    "nodemailer": "^10.3.1",
+    "fastify": "^5.12.9",
+    "node-forge": "^1.4.4",
+    "nodemailer": "^10.6.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.10.5",
+    "@types/node": "^26.6.12",
     "@types/node-forge": "^1.3.14",
-    "@types/nodemailer": "^8.0.0",
-    "typescript": "^5.7.2"
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^7.0.2"
   }
 }

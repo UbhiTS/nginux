@@ -1,4 +1,5 @@
-import { type JsonWebKey } from "node:crypto";
+import type { webcrypto } from "node:crypto";
+type JsonWebKey = webcrypto.JsonWebKey;
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { RouteCtx } from "./context.ts";

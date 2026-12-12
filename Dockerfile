@@ -1,5 +1,5 @@
 # ---------- build stage: compile the React SPA ----------
-FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS build
+FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /app
 
 # install workspace deps reproducibly (cached on lockfile/manifests)
@@ -13,7 +13,7 @@ COPY . .
 RUN npm run build --workspace web
 
 # ---------- deps stage: production-only node_modules ----------
-FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS deps
+FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/
@@ -21,7 +21,7 @@ COPY web/package.json ./web/
 RUN npm ci --omit=dev
 
 # ---------- runtime stage: nginx (data plane) + node (control plane) ----------
-FROM node:24.22.2-alpine3.24@sha256:8a32c8cf649a49915a66e81e7a609223c708d0adabf288ee3f4077d765542f85 AS runtime
+FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runtime
 WORKDIR /app
 
 # nginx is the data plane; openssl bootstraps the self-signed cert; tini is a
@@ -33,7 +33,7 @@ WORKDIR /app
 # it here also removes its otherwise-unreachable bundled dependency CVEs. Release
 # signatures are verified in-process (server/src/provenance.ts), so no GitHub CLI.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache 'nginx>=1.30.4' nginx-mod-stream nginx-mod-http-geoip2 \
+    && apk add --no-cache 'nginx>=1.30.9' nginx-mod-stream nginx-mod-http-geoip2 \
        libmaxminddb openssl tini setpriv \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-v* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \

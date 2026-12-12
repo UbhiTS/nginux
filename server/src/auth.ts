@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual, type JsonWebKey } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual, type webcrypto } from "node:crypto";
+type JsonWebKey = webcrypto.JsonWebKey;
 import { db, getSettings, pruneAuditLog } from "./db.ts";
 import { listHosts } from "./repo.ts";
 import { generateSecret } from "./totp.ts";

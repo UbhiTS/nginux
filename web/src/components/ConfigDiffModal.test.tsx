@@ -56,8 +56,8 @@ describe("ConfigDiffModal", () => {
     expect(added).toBeInTheDocument();
     expect(removed).toBeInTheDocument();
     // Added lines are green, removed lines are red.
-    expect(added).toHaveStyle({ color: "var(--green)" });
-    expect(removed).toHaveStyle({ color: "var(--red)" });
+    expect(added.style.color).toBe("var(--green)");
+    expect(removed.style.color).toBe("var(--red)");
 
     // The file's status pill + name + +/- summary.
     expect(screen.getByText("modified")).toHaveClass("pill");
