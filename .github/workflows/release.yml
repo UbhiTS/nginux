@@ -36,6 +36,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -67,13 +69,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build runtime image (single-arch, fast)
         run: docker build -t nginux:smoke --build-arg GIT_SHA="$GITHUB_SHA" .
-      - name: Scan runtime image (fixed high/critical CVEs)
-        run: >
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
-          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
-          image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 nginux:smoke
+      - name: Report all CVEs and block secrets or fixed high/critical CVEs
+        run: |
+          docker save -o "$RUNNER_TEMP/image.tar" nginux:smoke
+          scan() {
+            docker run --rm -v "$RUNNER_TEMP/image.tar:/image.tar:ro" \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache/trivy" \
+              aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              image --input /image.tar "$@"
+          }
+          scan --scanners vuln
+          scan --scanners secret --exit-code 1
+          scan --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
       - name: Boot the container on a throwaway volume
         # Boot under the SAME hardening the product ships (docker-compose cap set +
         # no-new-privileges), so the smoke gate exercises the real setpriv/ambient-cap

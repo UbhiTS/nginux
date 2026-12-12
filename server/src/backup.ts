@@ -100,7 +100,7 @@ export function restoreBundle(raw: unknown): RestoreResult {
 
   // Settings: apply only real (non-masked) values, so a redacted bundle keeps the
   // current secrets. A masked secret is the "••••" placeholder from maskSecretSettings.
-  const settingsPatch: Record<string, unknown> = {};
+  const settingsPatch: Record<string, unknown> = Object.create(null);
   const masked = new Set<string>(SECRET_SETTING_KEYS);
   for (const [k, v] of Object.entries(b.settings)) {
     if (masked.has(k) && typeof v === "string" && v.includes("••")) continue;

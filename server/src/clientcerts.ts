@@ -105,6 +105,8 @@ export async function ensureClientCA(domain: string): Promise<void> {
   mkdirSync(dir, { recursive: true });
 
   const keys = await generateRsaKeyPair(2048);
+  // A concurrent first issuance may have installed this CA during key generation.
+  if (existsSync(caCrt)) return;
   const ca = forge.pki.createCertificate();
   ca.publicKey = keys.publicKey;
   ca.serialNumber = randomSerial();
@@ -118,8 +120,8 @@ export async function ensureClientCA(domain: string): Promise<void> {
     { name: "keyUsage", keyCertSign: true, cRLSign: true },
   ]);
   ca.sign(keys.privateKey, forge.md.sha256.create());
-  writeFileSync(caCrt, forge.pki.certificateToPem(ca), { mode: 0o644 });
-  writeFileSync(join(dir, "client-ca.key"), forge.pki.privateKeyToPem(keys.privateKey), { mode: 0o600 });
+  writeFileSync(join(dir, "client-ca.key"), forge.pki.privateKeyToPem(keys.privateKey), { mode: 0o600, flag: "wx" });
+  writeFileSync(caCrt, forge.pki.certificateToPem(ca), { mode: 0o644, flag: "wx" });
   try {
     chmodSync(caCrt, 0o644);
     chmodSync(join(dir, "client-ca.key"), 0o600);

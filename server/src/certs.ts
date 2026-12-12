@@ -25,6 +25,9 @@ export function isReservedCertDomain(domain: string): boolean {
 }
 
 function assertCertDomainAvailable(domain: string): void {
+  if (!domain || domain === "." || domain === ".." || /[\\/:\0]/.test(domain)) {
+    throw new Error("Invalid certificate directory name.");
+  }
   if (isReservedCertDomain(domain)) throw new Error("That certificate name is reserved for internal use.");
 }
 const RENEW_LEAD_DAYS = 30;
@@ -239,6 +242,11 @@ function writeFiles(domain: string, keyPem: string, certPem: string) {
   assertCertDomainAvailable(domain);
   const dir = assertWithin(CERT_DIR, join(CERT_DIR, domain));
   mkdirSync(dir, { recursive: true });
+  if (!lstatSync(dir).isDirectory()) throw new Error("Invalid certificate directory.");
+  for (const name of ["privkey.pem", "fullchain.pem"]) {
+    const entry = lstatSync(join(dir, name), { throwIfNoEntry: false });
+    if (entry && (!entry.isFile() || entry.nlink !== 1)) throw new Error("Invalid certificate file.");
+  }
   writeFileSync(join(dir, "privkey.pem"), keyPem, { mode: 0o600 });
   writeFileSync(join(dir, "fullchain.pem"), certPem, { mode: 0o644 });
   try {
@@ -400,8 +408,13 @@ async function acmeAccountKey(domain: string): Promise<Buffer> {
   acmeLog(domain, "First issuance on this install - creating an ACME account key.");
   const key = await acme.crypto.createPrivateKey();
   mkdirSync(CERT_DIR, { recursive: true });
-  writeFileSync(ACCOUNT_KEY_PATH, key, { mode: 0o600 });
-  try { chmodSync(ACCOUNT_KEY_PATH, 0o600); } catch { /* Windows */ }
+  // Another issuance can finish while this request awaits key generation.
+  try {
+    writeFileSync(ACCOUNT_KEY_PATH, key, { flag: "wx", mode: 0o600 });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return readFileSync(ACCOUNT_KEY_PATH);
+  }
   return key;
 }
 

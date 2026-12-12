@@ -13,6 +13,12 @@ const env = setupTestEnv();
 const certs = await import("../src/certs.ts");
 const { db } = await import("../src/db.ts");
 
+test("certificate issuance rejects non-leaf directory names", async () => {
+  for (const name of ["", ".", "..", "sub/dir", "sub\\dir"]) {
+    await assert.rejects(certs.issueSelfSigned(name), /Invalid certificate directory/);
+  }
+});
+
 // Mint a self-signed cert + matching PKCS#1 key for an arbitrary CN. Used to forge
 // a hostile CN the real code would never emit (the traversal test) and to build
 // valid/mismatched import fixtures without going through issueSelfSigned's DB write.

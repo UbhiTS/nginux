@@ -71,8 +71,9 @@ export function resolveToken(raw: string | undefined): AgentPrincipal | null {
 
 export function bearerFrom(authHeader: string | undefined): string | undefined {
   if (!authHeader) return undefined;
-  const m = authHeader.match(/^Bearer\s+(.+)$/i);
-  return m ? m[1].trim() : undefined;
+  if (!/^Bearer[ \t]/i.test(authHeader)) return undefined;
+  const token = authHeader.slice(7).trim();
+  return token && !/\s/.test(token) ? token : undefined;
 }
 
 /** Seed demo token records so the UI isn't empty (raw values unknown by design). */

@@ -231,9 +231,9 @@ async function deliver(ch: Channel, title: string, message: string): Promise<{ o
   } catch (err) {
     // Store/return a fixed failure category, never the raw error text: the message can
     // carry a remote service's greeting banner or stack detail (a read primitive against
-    // whatever the channel points at). Full detail stays in the server log.
+    // whatever the channel points at). Keep it out of logs as well.
     const status = `failed: ${failureCategory(err)}`;
-    console.warn(`[notify] channel ${ch.id} (${ch.type}) delivery failed: ${err instanceof Error ? err.message : String(err)}`);
+    console.warn("[notify] delivery failed", JSON.stringify({ id: ch.id, type: ch.type, status }));
     db.prepare("UPDATE channels SET lastStatus = ? WHERE id = ?").run(status, ch.id);
     return { ok: false, status };
   }

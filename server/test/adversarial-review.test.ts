@@ -18,10 +18,17 @@ const { validateChannelConfig } = await import("../src/notify.ts");
 const { encryptJson, decryptJson, encryptJsonAsync, decryptJsonAsync } = await import("../src/cryptobox.ts");
 const { buildBundle, restoreBundle } = await import("../src/backup.ts");
 const { previewNginxConf, importNginxConf } = await import("../src/importer.ts");
-const { createToken, resolveToken } = await import("../src/tokens.ts");
+const { bearerFrom, createToken, resolveToken } = await import("../src/tokens.ts");
 const { callTool } = await import("../src/tools.ts");
 const { snapshot } = await import("../src/versioning.ts");
 const { createProfile } = await import("../src/profiles.ts");
+
+test("Bearer parsing requires one nonempty token", () => {
+  assert.equal(bearerFrom("bEaReR   abc.def  "), "abc.def");
+  assert.equal(bearerFrom("Bearer" + " ".repeat(16000)), undefined);
+  assert.equal(bearerFrom("Bearer abc def"), undefined);
+  assert.equal(bearerFrom("Bearerabc"), undefined);
+});
 
 function makeUser(role: string, scope = ""): string {
   const id = `u_adv_${role}_${Math.floor(performance.now() * 1000)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -255,7 +262,8 @@ test("mutating routes and tools roll back SQLite state when nginx -t rejects the
   chmodSync(badNginx, 0o755);
 
   const prevBin = process.env.NGINX_BIN;
-  process.env.NGINX_BIN = badNginx;
+  // Windows cannot exec a POSIX script. Node also accepts -v and rejects -t.
+  process.env.NGINX_BIN = process.platform === "win32" ? process.execPath : badNginx;
   try {
     // (a) PUT /api/settings rolls back settings on nginx -t failure
     const countryBefore = getSettings().homeCountry;
